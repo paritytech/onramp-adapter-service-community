@@ -68,9 +68,18 @@ describe('MeldCustomers', () => {
       expect(sent().body).toEqual({ serviceProvider: 'SUMSUB', mode: 'HOSTED_URL', targetServiceProviders: ['BANXA'] });
     });
 
-    it('has no page for a customer already approved', async () => {
+    it('has no page for an approved customer with nothing to give', async () => {
       stubMeld(200, { status: 'APPROVED', url: null });
       expect(await customers().startKyc('cust-1', ['BANXA'])).toEqual({ outcome: 'none' });
+    });
+
+    it('opens the page for the identity fields an approved customer still misses', async () => {
+      const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) =>
+        Response.json({ status: 'APPROVED', url: init?.method === 'PATCH' ? 'https://in.sumsub.com/y' : null }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      expect(await customers().startKyc('cust-1', ['BANXA'])).toMatchObject({ outcome: 'page', url: 'https://in.sumsub.com/y' });
+      expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(['POST', 'PATCH']);
     });
 
     it('has no page while a review runs', async () => {

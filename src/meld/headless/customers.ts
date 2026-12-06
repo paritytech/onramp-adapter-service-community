@@ -37,6 +37,7 @@ const created = z.object({ id: z.string().min(1) }).loose();
 const kycStarted = z
   .object({
     url: z.url({ protocol: /^https$/ }).nullish(),
+    status: z.string().nullish(),
     expiresAt: z.union([z.string(), z.number()]).nullish(),
   })
   .loose();
@@ -62,15 +63,28 @@ export class MeldCustomers {
     await this.send('PATCH', customerPath(customerId), profileBody(profile));
   }
 
-  /** Starts or resumes identity verification, and names the providers Meld shares the result with. */
+  /**
+   * Starts or resumes identity verification, and names the providers Meld shares the result with.
+   * An approved customer gets no page from the `POST`; the `PATCH` opens the page for the identity
+   * fields a provider still misses.
+   */
   async startKyc(customerId: string, providers: readonly string[]): Promise<KycStart> {
-    let body: unknown;
+    const initiate = async (method: 'POST' | 'PATCH') =>
+      readMeld(
+        kycStarted,
+        await this.send(method, customerPath(customerId, '/kyc/initiate'), {
+          serviceProvider: KYC_PROVIDER,
+          mode: 'HOSTED_URL',
+          targetServiceProviders: providers,
+        }),
+        'KYC start',
+      );
     try {
-      body = await this.send('POST', customerPath(customerId, '/kyc/initiate'), {
-        serviceProvider: KYC_PROVIDER,
-        mode: 'HOSTED_URL',
-        targetServiceProviders: providers,
-      });
+      let started = await initiate('POST');
+      if (typeof started.url !== 'string' && started.status === 'APPROVED') started = await initiate('PATCH');
+      return typeof started.url === 'string'
+        ? { outcome: 'page', url: started.url, expiresAt: toEpochMillis(started.expiresAt) }
+        : { outcome: 'none' };
     } catch (error) {
       if (error instanceof MeldHttpError && error.code === 'KYC_BLOCKED') {
         return { outcome: 'rejected', reason: error.detail };
@@ -78,10 +92,6 @@ export class MeldCustomers {
       if (error instanceof MeldHttpError && error.code === 'KYC_REVIEW_IN_PROGRESS') return { outcome: 'none' };
       throw error;
     }
-    const started = readMeld(kycStarted, body, 'KYC start');
-    return typeof started.url === 'string'
-      ? { outcome: 'page', url: started.url, expiresAt: toEpochMillis(started.expiresAt) }
-      : { outcome: 'none' };
   }
 
   async acceptTerms(acceptance: TermsAcceptance): Promise<void> {

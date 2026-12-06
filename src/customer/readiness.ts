@@ -49,6 +49,11 @@ function fieldsOf(steps: readonly ChecklistStep[]): ProfileField[] | undefined {
 const needsForm = (step: ChecklistStep): boolean =>
   step.type === STEP_TYPE.questions && step.missingFields.some((field) => field.source !== 'SUMSUB');
 
+/** The buyer can open the identity page now: to verify, or to give the fields a provider still misses. */
+const needsIdentityPage = (step: ChecklistStep): boolean =>
+  step.status === 'required' &&
+  (step.type === STEP_TYPE.kyc || (step.type === STEP_TYPE.questions && step.missingFields.length > 0 && step.dependsOn.length === 0));
+
 /** A customer with no email gives it before the identity check, with the terms when there are some. */
 export function readinessOf(checklist: Checklist, hasEmail: boolean): Readiness {
   const readiness = stepOf(checklist);
@@ -83,5 +88,5 @@ function stepOf(checklist: Checklist): Readiness {
     const fields = fieldsOf(details);
     return fields === undefined ? UNAVAILABLE : { state: 'details', fields };
   }
-  return required(STEP_TYPE.kyc).length > 0 ? { state: 'kyc' } : { state: 'waiting' };
+  return open.some(needsIdentityPage) ? { state: 'kyc' } : { state: 'waiting' };
 }

@@ -18,7 +18,7 @@ unauthenticated remainder is `GET /health`, `GET /meld/return` and the two hands
 | `POST /customer` | `POST` or `PATCH /accounts/customers` | Headless only. Creates the buyer's Meld customer, or updates it. Identity data passes through and is not stored. |
 | `GET /readiness` | `GET /crypto/onramp/{provider}/requirements` | Headless only. The one thing between the customer and an order with one provider. |
 | `POST /readiness/terms` | `POST /accounts/terms-of-service/acceptances` | Headless only. Records the documents the buyer accepted. |
-| `POST /readiness/kyc` | `POST /accounts/customers/{id}/kyc/initiate` | Headless only. The identity verification page for the buyer. |
+| `POST /readiness/kyc` | `POST`, then `PATCH /accounts/customers/{id}/kyc/initiate` for an approved customer | Headless only. The identity verification page for the buyer. |
 | `GET /assets` | none | What Meld currently calls each asset this deployment serves, from the `assets` config: `{assets: [{asset, code, chain, deliverable}]}`. Clients send these codes rather than keeping their own copy. See "`GET /assets`" below. |
 | `GET /supported/countries` | `GET /network-partner/supported/countries` | The region dropdown: every country Meld on-ramps (or off-ramps, on `direction: "sell"`), name-sorted. Read **unkeyed**, so it is deliberately wider than what this account can deliver; whether a country actually routes is answered per selection by `GET /supported`. |
 | `GET /supported` | `GET /network-partner/supported/routes/...` | The payment methods and fiat min/max for one `(country, destination)`, with the country's default fiat resolved first. Empty `methods` means the corridor is not served here. The provider roster is dropped on the way out, because this service never names a provider. |
@@ -675,7 +675,7 @@ It reduces Meld's checklist to one state:
 | `ready` | Nothing is open. | `POST /order` |
 | `terms` | The buyer must accept `documents`. The customer also misses `fields`, to collect on the same page. | `POST /customer` when `fields` is not empty, then `POST /readiness/terms` |
 | `details` | The customer misses `fields` (`firstName`, `lastName`, `dateOfBirth`, `email`). | `POST /customer` |
-| `kyc` | The buyer must verify their identity. | `POST /readiness/kyc` |
+| `kyc` | The buyer must open the identity page: to verify, or to give identity data a provider still misses. Can follow `waiting` a second time. | `POST /readiness/kyc` |
 | `waiting` | A review is in progress. | `GET /readiness` again, later |
 | `rejected` | Identity verification failed for good. `reason` is Meld's. Do not store it. | none |
 | `unavailable` | A step this service cannot serve, or Meld says the customer is not eligible. | another quote option |
