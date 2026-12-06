@@ -55,7 +55,7 @@ function threshold(detail: string): { value: { amount: string; currency: string 
  * being discarded: `MeldHttpError` read the code from `body.error`, and a limit rejection puts it
  * under `body.code`, with no `error` key at all. So the only signal `meld400` had was the
  * wording of a human sentence, in a body whose other half is a *different provider's* wording.
- * `client.ts` now reads both spellings, and the code is checked first because a code is a
+ * `transport.ts` now reads both spellings, and the code is checked first because a code is a
  * taxonomy and a sentence is a sentence: "below the minimum allowed" is one Transak rewrite away
  * from becoming `Other{PROVIDER_REJECTED}`, which tells a seller to give up rather than to send
  * more.
