@@ -25,6 +25,12 @@ a service that runs in production with a development posture. See
 | `meld.defaults_cache_ttl_ms` | How long a country's default fiat (`defaults/{country}`) stays fresh. 60000 to 604800000, default 21600000 (6h). Same reasoning as the country catalog. Previously uncached entirely, which cost a Meld call on every `GET /supported` and on every country of every refresh pass. |
 | `meld.routes_cache_ttl_ms` | How long a discovered corridor (`supported/routes`) stays fresh. 60000 to 86400000, default 900000 (15m). Short because this is the endpoint carrying the amount limits, and it is the one that gates a charge. Must stay under `supported.routes_interval_ms`. |
 | `meld.boot_probe` | The quote requested at boot to prove the key and the endpoint. Operator-supplied, because it has to be a request Meld will actually accept; `asset` must be one this service delivers to a buyer, and is sent under the code `assets` names it by. The same corridor (country, fiat, amount, method) carries the per-code check below. |
+| `meld.headless.enabled` | Turns on headless buy, default `false`. When `true`, `meld.headless.providers` and the `customer` block are required. |
+| `meld.headless.api_version` | The `Meld-Version` sent on headless calls, default `2026-11-01`. An earlier date is refused: Meld answers it with widget quotes and has no customer checklist. |
+| `meld.headless.providers[]` | Meld provider codes (`BANXA`) whose checkout the client can present, default `[]`. Headless quotes from any other provider are dropped. |
+| `customer.token_key` | A `secretSource` for the key that signs customer challenges and tokens. Separate from `auth.personhood.jwt_key`. |
+| `customer.challenge_ttl_ms` | How long a customer challenge stays acceptable. 1000 to 300000, default 60000. |
+| `customer.token_ttl_s` | How long a customer token is valid. 30 to 3600, default 900. |
 | `assets` | **Required, no default.** What Meld calls each asset, by this service's own name for it: `{ "dot@assethub": "DOT", "usdt@assethub": "USDT_DOT", "usdc@assethub": "USDC_DOT", "usdc@arbitrum": "USDC_ARBITRUM", "usdc@solana": "USDC_SOLANA", "usdt@solana": "USDT_SOLANA" }`. The only place a Meld code is written: `limits`, `meld.boot_probe` and `supported.offramp_lanes` name assets, so a Meld rename (as `DOT_ASSETHUB` became `DOT`) is one edit here and no release. The asset ids are fixed in `src/meld/catalog.ts`; an unknown id, a code that is not uppercase letters, digits and `_`, and one code for two assets are refused. An asset left out is not served. At boot every listed code is quoted in the boot probe corridor and the process refuses to start if Meld answers `400 INVALID_QUERY_PARAMETER` (an unknown code) or prices a different code; any other answer (no offers, `400 NO_VALID_QUOTES`, a 429 or a 5xx) or Meld unreachable only warns, so a Meld incident cannot keep a restart from coming back up. `GET /assets` serves the table to clients. |
 | `auth.mode` | `personhood` \| `insecure_dev`. **Required, no default.** `personhood` verifies a ring-VRF proof on chain before spending the key; `insecure_dev` trusts a dev header and is refused anywhere but `development`. It gives every caller of a product the same alias, so funding rows and idempotency keys are shared between them. |
 | `auth.personhood.jwt_key` | Where the JWT signing key is read from: a second `Secret`, redacted like the Meld key. Required when `mode` is `personhood`, and **at least 32 bytes**: `openssl rand -base64 32`. |
@@ -111,7 +117,9 @@ fixing one error per restart stops reading the errors:
 - an unknown or never-delivered asset in `limits`, duplicate limits for one `(asset, currency)`
   pair, an inverted `min`/`max`, or a non-uppercase currency;
 - `store.ssl: false` outside development when `store.host` is not loopback;
-- any of the three credentials sourced from the environment outside development;
+- any of the four credentials sourced from the environment outside development;
+- `meld.headless.enabled: true` with no `meld.headless.providers` or no `customer` block, or a
+  `meld.headless.api_version` before `2026-11-01`;
 - a `store.schema` that is not a bare Postgres identifier;
 - a funding schema version that is not exactly the one this build expects, in either direction;
 - a missing or empty secret file, and any unknown key at any nesting level.

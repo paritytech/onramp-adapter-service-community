@@ -74,6 +74,16 @@ meld:
     source_currency: USD
     country_code: US
     payment_method_type: CREDIT_DEBIT_CARD
+  # Headless buy. When enabled, name the providers and set `secrets.customerKey`.
+  headless:
+    enabled: false
+    api_version: "2026-11-01"
+    providers: []
+
+# The customer token for headless buy. Rendered only when `meld.headless.enabled`.
+customer:
+  challenge_ttl_ms: 60000
+  token_ttl_s: 900
 
 # The caller gate. personhood is the production posture.
 auth:
@@ -302,7 +312,7 @@ serviceAccount:
 # Where secret files are mounted (config.json references these paths).
 secretMountPath: /run/secrets
 
-# The two runtime secrets, mounted as files so they never appear in `env` or the image.
+# The runtime secrets, mounted as files so they never appear in `env` or the image.
 #
 # Declared here with empty `existingSecret` rather than omitted: the templates reference these
 # paths, and leaving the key absent made `helm template` with default values fail on a nil
@@ -316,6 +326,9 @@ secrets:
   jwtKey:
     existingSecret: ""
     key: jwt-key
+  customerKey:
+    existingSecret: ""
+    key: customer-key
 
 # `ephemeral-storage` is still bounded, and its justification has changed twice. It used to be the
 # ceiling on the unbounded refusal write path, back when those rows lived on an `emptyDir`. They

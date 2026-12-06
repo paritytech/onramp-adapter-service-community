@@ -3,6 +3,7 @@ dist/
 coverage/
 config.json
 *.log
+local/
 
 # `package-lock.json` is committed on purpose. This is an application rather than
 # a library, so a reproducible install matters more than resolving fresh ranges.
@@ -49,3 +50,4 @@ target/
 .turbo/
 .output/
 .nuxt/
+

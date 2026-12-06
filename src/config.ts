@@ -14,6 +14,8 @@ import { readFile } from 'node:fs/promises';
 import { compile } from '@fastify/proxy-addr';
 import { z } from 'zod';
 
+import { customerSchema, headlessSchema, refineHeadless } from './config/headless.js';
+import { meldCode, secretSource } from './config/primitives.js';
 import type { ProviderExclusion } from './exclusions.js';
 import { ASSETS, ASSET_IDS, type AssetId } from './meld/catalog.js';
 import { MINOR_UNIT_DECIMAL, toMinorUnits } from './money.js';
@@ -133,11 +135,6 @@ const isClusterInternal = (host: string): boolean =>
   host !== 'localhost' &&
   (/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/u.test(host) || /^[a-z0-9][a-z0-9-.]*\.svc(\.cluster\.local)?$/u.test(host));
 
-const secretSource = z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('file'), path: z.string().min(1) }).strict(),
-  z.object({ mode: z.literal('env'), var: z.string().min(1) }).strict(),
-]);
-
 /** An asset by this service's own name for it; see `meld/catalog.ts`. */
 const assetId = z.enum(ASSET_IDS);
 
@@ -153,12 +150,6 @@ const uniqueAssets =
       seen.add(entry.asset);
     });
   };
-
-/**
- * Meld's current code for an asset. Uppercase letters, digits and `_`, which is every code Meld has
- * shipped; anything else is a typo that would otherwise reach a locked checkout field.
- */
-const meldCode = z.string().regex(/^[A-Z0-9_]{2,32}$/, 'A Meld code is uppercase letters, digits and "_".');
 
 /** Refuse an asset no buyer may receive, for the fields that name a buy's destination. */
 const deliverable = (asset: AssetId): boolean => ASSETS[asset].deliverable;
@@ -316,8 +307,10 @@ const configSchema = z
           .max(7 * 86_400_000)
           .default(6 * 3_600_000),
         routes_cache_ttl_ms: z.number().int().min(60_000).max(86_400_000).default(900_000),
+        headless: headlessSchema,
       })
       .strict(),
+    customer: customerSchema.optional(),
     auth: z
       .object({
         /**
@@ -467,7 +460,7 @@ const configSchema = z
      * Required with no default: a funding history that silently never persists is worse than a
      * server that refuses to boot without saying where history lives. The password is a
      * `secretSource` like the Meld key and the JWT key, so it is a mounted file outside
-     * development and is refused from the environment there. One rule for all three credentials
+     * development and is refused from the environment there. One rule for every credential
      * rather than an exception for the newest.
      *
      * `pool_max` is per replica and deliberately small. This process serves HTTP and runs the
@@ -779,6 +772,7 @@ const configSchema = z
       // redaction hooks do nothing for `process.env`, which is the whole reason this loop exists.
       ['store.password', cfg.store.password],
       ...(cfg.auth.personhood === undefined ? [] : [['auth.personhood.jwt_key', cfg.auth.personhood.jwt_key] as const]),
+      ...(cfg.customer === undefined ? [] : [['customer.token_key', cfg.customer.token_key] as const]),
     ] as const) {
       if (source.mode === 'env' && cfg.environment !== 'development') {
         ctx.addIssue({
@@ -866,6 +860,8 @@ const configSchema = z
           'Remove the assertion, or set store.ssl to false if the link really is plaintext.',
       });
     }
+
+    refineHeadless(cfg, ctx);
 
     if (cfg.auth.mode === 'insecure_dev' && cfg.environment !== 'development') {
       ctx.addIssue({

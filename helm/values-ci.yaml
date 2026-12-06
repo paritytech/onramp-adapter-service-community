@@ -22,6 +22,10 @@ server:
 
 meld:
   base_url: https://api-sb.meld.io
+  headless:
+    enabled: true
+    providers:
+      - BANXA
 
 auth:
   mode: personhood
@@ -52,3 +56,6 @@ secrets:
   jwtKey:
     existingSecret: onramp-jwt-key
     key: jwt-key
+  customerKey:
+    existingSecret: onramp-customer-key
+    key: customer-key

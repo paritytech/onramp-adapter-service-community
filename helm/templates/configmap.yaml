@@ -5,8 +5,8 @@
   No `| default` on booleans. Helm's `default` treats `false` as empty and substitutes, so
   `session_creation_enabled: false` rendered `true`. The emergency stop for a service spending a
   payment credential could not be switched off. Every key here has a schema default in
-  values.yaml, so the pipe bought nothing and cost that. The two secret sources (meld.api_key and
-  auth.personhood.jwt_key) are emitted as file references
+  values.yaml, so the pipe bought nothing and cost that. The secret sources (meld.api_key,
+  auth.personhood.jwt_key and customer.token_key) are emitted as file references
   {"mode":"file","path":"/run/secrets/<key>"} because the real bytes live in
   mounted Secret files (mounted below in the Deployment at secretMountPath).
   A Secret that is missing makes the process fail at boot on the file read,
@@ -48,8 +48,20 @@ data:
         "countries_cache_ttl_ms": {{ int (.Values.meld.countries_cache_ttl_ms | default 21600000) }},
         "defaults_cache_ttl_ms": {{ int (.Values.meld.defaults_cache_ttl_ms | default 21600000) }},
         "routes_cache_ttl_ms": {{ int (.Values.meld.routes_cache_ttl_ms | default 900000) }},
-        "boot_probe": {{ toJson .Values.meld.boot_probe }}
+        "boot_probe": {{ toJson .Values.meld.boot_probe }},
+        "headless": {
+          "enabled": {{ .Values.meld.headless.enabled }},
+          "api_version": {{ .Values.meld.headless.api_version | quote }},
+          "providers": {{ toJson .Values.meld.headless.providers }}
+        }
       },
+      {{- if .Values.meld.headless.enabled }}
+      "customer": {
+        "token_key": { "mode": "file", "path": {{ printf "%s/%s" (.Values.secretMountPath | default "/run/secrets") .Values.secrets.customerKey.key | quote }} },
+        "challenge_ttl_ms": {{ int .Values.customer.challenge_ttl_ms }},
+        "token_ttl_s": {{ int .Values.customer.token_ttl_s }}
+      },
+      {{- end }}
       "auth": {
         "mode": {{ .Values.auth.mode | quote }},
         "personhood": {

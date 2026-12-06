@@ -119,6 +119,14 @@ export const personhoodConfig = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 
+/** A config with headless buy on. */
+export const headlessConfig = (overrides: Record<string, unknown> = {}) =>
+  rawConfig({
+    meld: { ...(rawConfig().meld as Record<string, unknown>), headless: { enabled: true, providers: ['BANXA'] } },
+    customer: { token_key: { mode: 'file', path: '/run/secrets/customer-key' } },
+    ...overrides,
+  });
+
 export const config = (overrides: Record<string, unknown> = {}): Config =>
   parseConfig(rawConfig(overrides));
 
