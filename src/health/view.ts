@@ -47,6 +47,18 @@ export function healthView(rows: readonly ProviderHealthRow[], now: number): Hea
 /** A view in which every provider is up. */
 export const NO_HEALTH: HealthView = healthView([], 0);
 
+/** Reads provider health for one request. A failed read serves every provider, as if no probe had run. */
+export const healthReader =
+  (cfg: { enabled: boolean }, store: { readProviderHealth: () => Promise<readonly ProviderHealthRow[]> }, clock: () => number) =>
+  async (): Promise<HealthView> => {
+    if (!cfg.enabled) return NO_HEALTH;
+    try {
+      return healthView(await store.readProviderHealth(), clock());
+    } catch {
+      return NO_HEALTH;
+    }
+  };
+
 /** A live corridor's methods as a client sees them. */
 export const liveMethods = (view: HealthView, corridor: Corridor, direction: Direction): WithAvailability<Omit<MethodLimit, 'providers'>>[] =>
   corridor.methods.map(({ providers, ...method }) => view.apply(method, providers, direction, corridor.country));
