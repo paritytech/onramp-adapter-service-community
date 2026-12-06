@@ -8,9 +8,9 @@ export const VERSION = '2026-11-01';
 export const send = (): MeldSend =>
   new MeldTransport('https://api-sb.meld.io', new Secret('meld-test-key-not-a-real-credential'), 1_000).at(VERSION);
 
-/** Stub `fetch` with one JSON answer; `sent()` reads back the request it received. */
+/** Stub `fetch` with one JSON answer, a string as raw text; `sent()` reads back the request it received. */
 export const stubMeld = (status: number, body: unknown) => {
-  const fetchMock = vi.fn(async (_url: string | URL, _init?: RequestInit) => new Response(JSON.stringify(body), { status }));
+  const fetchMock = vi.fn(async (_url: string | URL, _init?: RequestInit) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
   vi.stubGlobal('fetch', fetchMock);
   return () => {
     const [url, init] = fetchMock.mock.calls[0] ?? [];
@@ -19,6 +19,7 @@ export const stubMeld = (status: number, body: unknown) => {
       method: init.method,
       url: new URL(String(url)),
       version: (init.headers as Record<string, string>)['Meld-Version'],
+      idempotencyKey: (init.headers as Record<string, string>)['X-Idempotency-Key'],
       body: init.body === undefined ? undefined : (JSON.parse(init.body as string) as Record<string, unknown>),
     };
   };

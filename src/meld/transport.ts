@@ -48,8 +48,8 @@ export class MeldHttpError extends Error {
 
 export type MeldMethod = 'GET' | 'POST' | 'PATCH';
 
-/** A call at one fixed `Meld-Version`. */
-export type MeldSend = (method: MeldMethod, path: string, payload?: unknown) => Promise<unknown>;
+/** A call at one fixed `Meld-Version`. With `idempotencyKey`, Meld answers a repeat with the first result. */
+export type MeldSend = (method: MeldMethod, path: string, payload?: unknown, idempotencyKey?: string) => Promise<unknown>;
 
 export interface MeldCall {
   /** Sent as `Meld-Version`; Meld pins behaviour to it per call. */
@@ -57,6 +57,8 @@ export interface MeldCall {
   payload?: unknown;
   /** `false` omits the key: discovery returns the global provider set unkeyed. */
   authed?: boolean | undefined;
+  /** Sent as `X-Idempotency-Key`. */
+  idempotencyKey?: string | undefined;
 }
 
 export class MeldTransport {
@@ -67,11 +69,11 @@ export class MeldTransport {
   ) {}
 
   at(version: string): MeldSend {
-    return (method, path, payload) => this.send(method, path, { version, payload });
+    return (method, path, payload, idempotencyKey) => this.send(method, path, { version, payload, idempotencyKey });
   }
 
   async send(method: MeldMethod, path: string, call: MeldCall): Promise<unknown> {
-    const { payload, authed = true } = call;
+    const { payload, authed = true, idempotencyKey } = call;
     let response: Response;
     try {
       response = await fetch(new URL(path, this.baseUrl), {
@@ -83,6 +85,7 @@ export class MeldTransport {
           'Meld-Version': call.version,
           accept: 'application/json',
           ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(idempotencyKey === undefined ? {} : { 'X-Idempotency-Key': idempotencyKey }),
         },
         ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
         // A Meld API call has no legitimate redirect. Following one would forward some other

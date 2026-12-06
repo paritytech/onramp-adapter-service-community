@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { Refusal } from '../../src/contract.js';
 import { MeldHttpError } from '../../src/meld/client.js';
-import { meld400 } from '../../src/meld/refusal.js';
+import { meld400, orderRefusal } from '../../src/meld/refusal.js';
 
 const refusalOf = (detail: string, code?: string): Refusal => meld400(new MeldHttpError(400, code, detail));
 
@@ -43,5 +43,30 @@ describe('an amount a provider turned down without naming a bound', () => {
       tag: 'Other',
       value: { code: 'PROVIDER_REJECTED', message: 'The provider declined this request.' },
     });
+  });
+});
+
+describe('a failed headless order', () => {
+  const failureOf = (status: number, code?: string) => {
+    const { failure } = orderRefusal(new MeldHttpError(status, code));
+    return failure.tag === 'Other' ? failure.value.code : failure.tag;
+  };
+
+  it.each([
+    [400, 'EXTERNAL_ORDER_ID_NOT_UNIQUE'],
+    [409, 'IDEMPOTENCY_KEY_CONFLICT'],
+    [425, undefined],
+    [403, 'SOME_NEW_CODE'],
+  ])('keeps the outcome unknown on %i %s: an order can exist', (status, code) => {
+    expect(failureOf(status, code)).toBe('ProviderTimeout');
+  });
+
+  it.each([
+    [403, 'KYC_NOT_COMPLETED', 'CUSTOMER_NOT_READY'],
+    [422, 'CUSTOMER_NOT_PAYMENT_READY', 'CUSTOMER_NOT_READY'],
+    [422, 'HEADLESS_PROVIDER_REJECTED', 'PROVIDER_REJECTED'],
+    [400, 'INVALID_AMOUNT', 'AMOUNT_REJECTED'],
+  ])('refuses %i %s as %s: nothing is reserved', (status, code, expected) => {
+    expect(failureOf(status, code)).toBe(expected);
   });
 });
