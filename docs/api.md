@@ -895,6 +895,23 @@ Two bounds keep that loop from becoming a standing cost:
 Three consecutive per-record failures end a tick, because a fault repeating across unrelated rows
 is the rail or the query, not the row.
 
+### Headless orders
+
+The worker finds the transaction of a `POST /order` request by its Meld order id
+(`/payments/transactions?orderIds=`). It runs while `meld.headless.enabled` is `false` too, so an
+order placed before the switch is still watched.
+
+| Surface | Meld says | Funding request |
+| --- | --- | --- |
+| `bank` | `PENDING`, before a transfer was seen | stays `session_opened`: Meld opens the transaction with the order, so this is not a payment |
+| `bank` | `CANCELLED`, before a transfer was seen | `expired`: Meld closed an order nobody paid |
+| `bank` | any other status | `transaction_seen`, then as a widget buy |
+| `card` | any transaction | `transaction_seen`, then as a widget buy |
+| any | no payment at the end of `worker.session_max_age_ms` | `expired` |
+
+A row that names another order or another reference, or a second row for one order, is not
+used: the lookup fails and the request ends as `unobserved` if that does not change.
+
 ## Errors
 
 Every failure returns the same body, and only ever an enumerated outcome:

@@ -57,6 +57,8 @@ export interface TransactionObservation {
    * deposit address -- see `RailDeposit`.
    */
   deposit?: RailDeposit;
+  /** The rail closed the settlement surface with no payment. Concludes a `session_opened` row as `expired`. */
+  unpaid?: true;
 }
 
 /**
@@ -469,6 +471,9 @@ async function advanceOne(
         return { state: 'unobserved' };
       }
       throw cause;
+    }
+    if (txn?.unpaid) {
+      return { state: 'expired', discovered: { providerTransactionId: txn.id, providerStatus: txn.status ?? null } };
     }
     if (txn !== undefined) {
       // A payment was observed: capture the transaction and its status for a later conclusion,

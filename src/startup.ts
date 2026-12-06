@@ -17,6 +17,7 @@ import { ChainflipRail } from './chainflip/rail.js';
 import { CustomerAuth } from './customer/auth.js';
 import { CustomerService } from './customer/service.js';
 import { CustomerStore } from './customer/store.js';
+import { withOrders } from './funding/observe-headless.js';
 import { FundingStore } from './funding/store.js';
 import { startWorker, type RailObservation } from './funding/worker.js';
 import { startSupportedRefresh, type RefreshJob } from './supported/refresh.js';
@@ -29,6 +30,7 @@ import { MeldChecklist } from './meld/headless/checklist.js';
 import { MeldCustomers } from './meld/headless/customers.js';
 import { MeldHeadlessOrders } from './meld/headless/order.js';
 import { MeldHeadlessQuotes } from './meld/headless/quote.js';
+import { MeldOrderTransactions } from './meld/headless/transactions.js';
 import { Onramp } from './onramp.js';
 import { OrderService } from './order/place.js';
 import { OrderValidator } from './order/validate.js';
@@ -106,9 +108,10 @@ export async function start(
   const apiKey = await resolveSecret(cfg.meld.api_key);
 
   const meld = new MeldClient(cfg.meld.base_url, apiKey, cfg.meld.api_version, cfg.meld.timeout_ms);
-  const headless = cfg.meld.headless.enabled
-    ? new MeldTransport(cfg.meld.base_url, apiKey, cfg.meld.timeout_ms).at(cfg.meld.headless.api_version)
-    : undefined;
+  const atHeadlessVersion = new MeldTransport(cfg.meld.base_url, apiKey, cfg.meld.timeout_ms).at(cfg.meld.headless.api_version);
+  const headless = cfg.meld.headless.enabled ? atHeadlessVersion : undefined;
+  // Wired while headless is off too: an order placed before the switch can still be paid.
+  const orderTransactions = new MeldOrderTransactions(atHeadlessVersion);
   const meldRail = new MeldRail(
     meld,
     headless === undefined ? undefined : new MeldHeadlessQuotes(headless, cfg.meld.headless.providers),
@@ -262,7 +265,7 @@ export async function start(
   // in-flight row ages out to `unobserved` (terminal, and unactionable) over purchases it had no
   // way of seeing. Leaving a request at `session_opened` is the truthful answer in that case, so
   // the loop stays down and says so.
-  const wired = observations ?? { meld: meldRail.observation() };
+  const wired = observations ?? { meld: withOrders(meldRail.observation(), orderTransactions) };
   const observable = Object.keys(wired).length > 0;
   if (cfg.worker.enabled && !observable) {
     app.log.warn(

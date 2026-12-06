@@ -351,6 +351,9 @@ const transactionResponse = z
     // Both join keys, because the re-check below has to see whichever one Meld populates.
     externalSessionId: z.string().nullish(),
     externalCustomerId: z.string().nullish(),
+    /** A headless order's id and its `externalOrderId`: the join keys of `MeldOrderTransactions`. */
+    orderId: z.string().nullish(),
+    externalReferenceId: z.string().nullish(),
     sourceAmount: scalarAmount.nullish(),
     destinationAmount: scalarAmount.nullish(),
     /** The asset the transaction moves; on a sell, the crypto the provider expects. */
@@ -381,7 +384,7 @@ export type MeldTransaction = z.infer<typeof transactionResponse>;
  * A search answer. Meld has been observed to wrap collections in `transactions`, so both the
  * bare array and the wrapper are accepted rather than guessing which.
  */
-const transactionSearchResponse = z.union([
+export const transactionSearchResponse = z.union([
   z.array(transactionResponse),
   z.object({ transactions: z.array(transactionResponse) }).loose(),
 ]);
