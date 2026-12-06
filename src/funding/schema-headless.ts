@@ -24,3 +24,6 @@ export const MELD_CUSTOMERS_TABLE =
   ' created_at BIGINT NOT NULL,' +
   " CONSTRAINT meld_customers_hash_shape CHECK (customer_key_hash ~ '^0x[0-9a-f]{64}$')" +
   ')';
+
+/** v10 -> v11: whether the Meld customer has an email. The address itself is never kept. */
+export const CUSTOMER_EMAIL_FLAG = 'ALTER TABLE meld_customers ADD COLUMN has_email BOOLEAN NOT NULL DEFAULT FALSE';

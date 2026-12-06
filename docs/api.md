@@ -658,22 +658,22 @@ field is optional, so an empty body only registers. It answers `204`.
 { "firstName": "Ada", "lastName": "Byron", "dateOfBirth": "1990-01-15", "email": "ada@example.test" }
 ```
 
-These fields go to Meld and nowhere else: not to the database, the log or the audit record. Meld's
-own error text is dropped for the same reason, so a rejected body is `400 Other{ CUSTOMER_REJECTED }`
-with no detail.
+These fields go to Meld and nowhere else: not to the database, the log or the audit record. The
+database keeps only the fact that Meld accepted an email. Meld's own error text is dropped for the
+same reason, so a rejected body is `400 Other{ CUSTOMER_REJECTED }` with no detail.
 
 `GET /readiness` takes one quote option, with the values the quote was asked with:
 `provider`, `country`, `fiat`, `sourceAmount`, `destinationCurrencyCode`, `paymentMethodType`.
 It reduces Meld's checklist to one state:
 
 ```json
-{ "readiness": { "state": "terms", "documents": [{ "code": "TERMS_OF_SERVICE", "url": "https://..." }] } }
+{ "readiness": { "state": "terms", "documents": [{ "code": "TERMS_OF_SERVICE", "url": "https://..." }], "fields": ["email"] } }
 ```
 
 | `state` | Meaning | Next call |
 | --- | --- | --- |
 | `ready` | Nothing is open. | `POST /order` |
-| `terms` | The buyer must accept `documents`. | `POST /readiness/terms` |
+| `terms` | The buyer must accept `documents`. The customer also misses `fields`, to collect on the same page. | `POST /customer` when `fields` is not empty, then `POST /readiness/terms` |
 | `details` | The customer misses `fields` (`firstName`, `lastName`, `dateOfBirth`, `email`). | `POST /customer` |
 | `kyc` | The buyer must verify their identity. | `POST /readiness/kyc` |
 | `waiting` | A review is in progress. | `GET /readiness` again, later |
@@ -681,6 +681,10 @@ It reduces Meld's checklist to one state:
 | `unavailable` | A step this service cannot serve, or Meld says the customer is not eligible. | another quote option |
 
 A step type or status this service does not know gives `unavailable`, never `ready`.
+
+A customer with no email is asked for one before the identity check: in `fields` of `terms`, or as
+`details`. Meld's checklist does not ask for it, but a provider refuses the identity share of a
+customer who has none.
 
 `POST /readiness/terms` takes `{ "provider": "BANXA", "codes": ["TERMS_OF_SERVICE"] }`: the codes
 of the documents the buyer was shown. It records one receipt for each, with the time and the

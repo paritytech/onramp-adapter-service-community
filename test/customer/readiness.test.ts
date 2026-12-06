@@ -22,6 +22,7 @@ const missing = (source: string, ...keys: string[]): Pick<ChecklistStep, 'missin
 
 const DONE = [step('ORDER_ROUTE', 'satisfied'), step('AGREEMENT', 'satisfied')];
 const TERMS = step('AGREEMENT', 'required', { code: 'TERMS_OF_SERVICE', url: 'https://provider.test/terms' });
+const TERMS_DOCUMENTS = [{ code: 'TERMS_OF_SERVICE', url: 'https://provider.test/terms' }];
 const KYC = step('MELD_KYC', 'required');
 const SHARE = step('PROVIDER_KYC_SHARE', 'required', { dependsOn: ['MELD_KYC'] });
 const REVIEW = step('PROVIDER_REVIEW', 'pending');
@@ -32,7 +33,7 @@ describe('readinessOf', () => {
     ['every step done and Meld cannot tell', DONE, { state: 'ready' }, 'untold'],
     ['every step done but Meld says not eligible', DONE, { state: 'unavailable' }],
     ['an open step that runs inside the order', [...DONE, step('PROVIDER_PROCESS', 'required', { beforeOrder: false })], { state: 'ready' }, 'eligible'],
-    ['terms before identity', [TERMS, KYC, SHARE], { state: 'terms', documents: [{ code: 'TERMS_OF_SERVICE', url: 'https://provider.test/terms' }] }],
+    ['terms before identity', [TERMS, KYC, SHARE], { state: 'terms', documents: TERMS_DOCUMENTS, fields: [] }],
     [
       'customer details the profile holds',
       [step('CUSTOMER_DETAILS', 'required', missing('INTEGRATOR', 'email', 'name.firstName', 'name.lastName')), KYC],
@@ -51,6 +52,16 @@ describe('readinessOf', () => {
     ['no route for the order', [step('ORDER_ROUTE', 'required')], { state: 'unavailable' }],
   ])('%s', (_case, steps, expected, verdict) => {
     const eligible = verdict === undefined ? false : verdict === 'eligible' ? true : undefined;
-    expect(readinessOf({ eligible, steps })).toEqual(expected);
+    expect(readinessOf({ eligible, steps }, true)).toEqual(expected);
+  });
+
+  it.each<[string, ChecklistStep[], ReturnType<typeof readinessOf>]>([
+    ['with the terms', [TERMS, KYC, SHARE], { state: 'terms', documents: TERMS_DOCUMENTS, fields: ['email'] }],
+    ['with the other details', [step('CUSTOMER_DETAILS', 'required', missing('INTEGRATOR', 'name.firstName')), KYC], { state: 'details', fields: ['email', 'firstName'] }],
+    ['before the identity check', [...DONE, KYC, SHARE], { state: 'details', fields: ['email'] }],
+    ['before the order', DONE, { state: 'details', fields: ['email'] }],
+    ['not from a customer the provider turned down', [...DONE, step('PROVIDER_REVIEW', 'blocked')], { state: 'unavailable' }],
+  ])('asks a customer with no email for it %s', (_case, steps, expected) => {
+    expect(readinessOf({ eligible: true, steps }, false)).toEqual(expected);
   });
 });

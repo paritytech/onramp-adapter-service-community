@@ -10,7 +10,7 @@ describe('CustomerStore', () => {
     await withStore(async (store) => {
       const customers = new CustomerStore(store.db);
       const first = await customers.ensure(HASH, 'ext-1', 100);
-      expect(first).toEqual({ keyHash: HASH, externalId: 'ext-1', meldCustomerId: undefined, createdAt: 100 });
+      expect(first).toEqual({ keyHash: HASH, externalId: 'ext-1', meldCustomerId: undefined, hasEmail: false, createdAt: 100 });
       expect(await customers.ensure(HASH, 'ext-2', 200)).toEqual(first);
     });
   });

@@ -49,7 +49,7 @@ function harness(opts: { category?: 'card' | 'bank' | 'wallet'; cfg?: ReturnType
   let ids = 0;
   const place = vi.fn(async (_order: { reference: string }): Promise<HeadlessOrder> => (opts.category === 'card' ? CARD : BANK));
   const checks = { checkBuy: vi.fn(async () => undefined), category: vi.fn(async (): Promise<'card' | 'bank' | 'wallet' | undefined> => opts.category ?? 'bank') };
-  const customers = { known: vi.fn(async () => ({ externalId: 'ext-1', meldCustomerId: 'cust-1' })) };
+  const customers = { known: vi.fn(async () => ({ externalId: 'ext-1', meldCustomerId: 'cust-1', hasEmail: true })) };
   const service = new OrderService({
     cfg: opts.cfg ?? parseConfig(headlessConfig()),
     checks,

@@ -21,11 +21,11 @@
 import { GLOBAL_SCOPE, PROVIDER_STATES } from '../health/types.js';
 import { METHOD_CATEGORIES } from '../meld/discovery.js';
 import { DIRECTIONS } from '../rail.js';
-import { MELD_CUSTOMERS_TABLE, ORDER_COLUMNS, SURFACE_CONSTRAINT } from './schema-headless.js';
+import { CUSTOMER_EMAIL_FLAG, MELD_CUSTOMERS_TABLE, ORDER_COLUMNS, SURFACE_CONSTRAINT } from './schema-headless.js';
 import { FUNDING_STATES } from './state.js';
 
 /** The current schema version. Bump with each migration added here. */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /** A migration: bring the previous version's rows to this version's shape. */
 export interface Migration {
@@ -539,6 +539,12 @@ export const MIGRATIONS: readonly Migration[] = [
       MELD_CUSTOMERS_TABLE,
     ],
   },
+  {
+    from: 10,
+    to: 11,
+    /** v10 -> v11: whether a customer has an email, which a headless provider needs. */
+    sql: [CUSTOMER_EMAIL_FLAG],
+  },
 ];
 
 /**
@@ -622,6 +628,7 @@ export function freshSchema(): string[] {
     SUPPORTED_CORRIDORS_TABLE_CURRENT,
     PROVIDER_HEALTH_TABLE,
     MELD_CUSTOMERS_TABLE,
+    CUSTOMER_EMAIL_FLAG,
   ];
 }
 

@@ -84,8 +84,19 @@ describe('CustomerService.register', () => {
 describe('CustomerService readiness steps', () => {
   it('reads the checklist of the Meld customer for one provider', async () => {
     await withService(async (service, meld) => {
+      await service.register(HASH, PROFILE);
       expect(await service.readiness(HASH, 'BANXA', ORDER)).toEqual({ state: 'ready' });
       expect(meld.read).toHaveBeenCalledWith(await meld.create.mock.results[0]?.value, 'BANXA', ORDER);
+    });
+  });
+
+  it('asks for an email until Meld has accepted one', async () => {
+    await withService(async (service, meld) => {
+      meld.update.mockRejectedValueOnce(new MeldHttpError(400));
+      await expect(service.register(HASH, PROFILE)).rejects.toMatchObject(refusal('CUSTOMER_REJECTED'));
+      expect(await service.readiness(HASH, 'BANXA', ORDER)).toEqual({ state: 'details', fields: ['email'] });
+      await service.register(HASH, PROFILE);
+      expect(await service.readiness(HASH, 'BANXA', ORDER)).toEqual({ state: 'ready' });
     });
   });
 

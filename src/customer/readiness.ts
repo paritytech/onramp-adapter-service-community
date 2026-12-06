@@ -6,8 +6,8 @@ export type ProfileField = keyof CustomerProfile;
 /** The one thing between the buyer and an order, for one quote option. */
 export type Readiness =
   | { state: 'ready' }
-  /** Show the documents; the buyer accepts them all. */
-  | { state: 'terms'; documents: readonly { code: string; url: string | undefined }[] }
+  /** Show the documents; the buyer accepts them all. Collect `fields` on the same page. */
+  | { state: 'terms'; documents: readonly { code: string; url: string | undefined }[]; fields: readonly ProfileField[] }
   /** Collect these fields and send them on the customer. */
   | { state: 'details'; fields: readonly ProfileField[] }
   /** Open the identity verification page. */
@@ -20,6 +20,12 @@ export type Readiness =
   | { state: 'unavailable' };
 
 const UNAVAILABLE: Readiness = { state: 'unavailable' };
+
+/**
+ * Meld's checklist does not ask for the email, but a provider refuses the identity share and the
+ * order of a customer with none.
+ */
+const EMAIL: readonly ProfileField[] = ['email'];
 
 /** Meld's key of a missing customer detail, by the profile field that fills it. */
 const FIELD_OF: Readonly<Record<string, ProfileField>> = {
@@ -43,7 +49,25 @@ function fieldsOf(steps: readonly ChecklistStep[]): ProfileField[] | undefined {
 const needsForm = (step: ChecklistStep): boolean =>
   step.type === STEP_TYPE.questions && step.missingFields.some((field) => field.source !== 'SUMSUB');
 
-export function readinessOf(checklist: Checklist): Readiness {
+/** A customer with no email gives it before the identity check, with the terms when there are some. */
+export function readinessOf(checklist: Checklist, hasEmail: boolean): Readiness {
+  const readiness = stepOf(checklist);
+  if (hasEmail) return readiness;
+  switch (readiness.state) {
+    case 'terms':
+      return { ...readiness, fields: EMAIL };
+    case 'details':
+      return { state: 'details', fields: [...new Set([...EMAIL, ...readiness.fields])] };
+    case 'kyc':
+    case 'waiting':
+    case 'ready':
+      return { state: 'details', fields: EMAIL };
+    default:
+      return readiness;
+  }
+}
+
+function stepOf(checklist: Checklist): Readiness {
   const open = checklist.steps.filter((step) => step.beforeOrder && step.status !== 'satisfied');
   if (open.length === 0) return checklist.eligible === false ? UNAVAILABLE : { state: 'ready' };
 
@@ -53,7 +77,7 @@ export function readinessOf(checklist: Checklist): Readiness {
 
   const required = (type: string) => open.filter((step) => step.type === type && step.status === 'required');
   const terms = required(STEP_TYPE.agreement);
-  if (terms.length > 0) return { state: 'terms', documents: terms.map(({ code, url }) => ({ code, url })) };
+  if (terms.length > 0) return { state: 'terms', documents: terms.map(({ code, url }) => ({ code, url })), fields: [] };
   const details = required(STEP_TYPE.details);
   if (details.length > 0) {
     const fields = fieldsOf(details);

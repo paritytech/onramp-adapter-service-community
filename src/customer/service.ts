@@ -11,6 +11,7 @@ import type { CustomerStore } from './store.js';
 export interface KnownCustomer {
   externalId: string;
   meldCustomerId: string;
+  hasEmail: boolean;
 }
 
 /**
@@ -30,7 +31,7 @@ async function quietly<T>(call: () => Promise<T>): Promise<T> {
 
 export class CustomerService {
   constructor(
-    private readonly store: Pick<CustomerStore, 'ensure' | 'attach' | 'find'>,
+    private readonly store: Pick<CustomerStore, 'ensure' | 'attach' | 'find' | 'markEmail'>,
     private readonly meld: Pick<MeldCustomers, 'create' | 'update' | 'startKyc' | 'acceptTerms'>,
     private readonly checklist: Pick<MeldChecklist, 'read'>,
     /** The headless providers this deployment offers. */
@@ -50,6 +51,7 @@ export class CustomerService {
     } else if (Object.values(profile).some((value) => value !== undefined)) {
       await quietly(() => this.meld.update(meldCustomerId, profile));
     }
+    if (profile.email !== undefined) await this.store.markEmail(keyHash);
   }
 
   async known(keyHash: string): Promise<KnownCustomer> {
@@ -57,12 +59,12 @@ export class CustomerService {
     if (row?.meldCustomerId === undefined) {
       throw reject({ tag: 'Other', value: { code: 'CUSTOMER_REQUIRED', message: 'Register the customer first.' } }, 'no Meld customer for this key.');
     }
-    return { externalId: row.externalId, meldCustomerId: row.meldCustomerId };
+    return { externalId: row.externalId, meldCustomerId: row.meldCustomerId, hasEmail: row.hasEmail };
   }
 
   async readiness(keyHash: string, provider: string, order: ChecklistOrder): Promise<Readiness> {
-    const { meldCustomerId } = await this.offered(keyHash, provider);
-    return readinessOf(await quietly(() => this.checklist.read(meldCustomerId, provider, order)));
+    const { meldCustomerId, hasEmail } = await this.offered(keyHash, provider);
+    return readinessOf(await quietly(() => this.checklist.read(meldCustomerId, provider, order)), hasEmail);
   }
 
   /** One receipt for each document, with the time and the address the buyer accepted from. */

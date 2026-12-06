@@ -6,6 +6,8 @@ export interface CustomerRow {
   externalId: string;
   /** Absent until Meld has created the customer. */
   meldCustomerId: string | undefined;
+  /** True once an email is on the Meld customer. */
+  hasEmail: boolean;
   createdAt: number;
 }
 
@@ -13,10 +15,12 @@ interface Row {
   customer_key_hash: string;
   external_id: string;
   meld_customer_id: string | null;
+  has_email: boolean;
   created_at: number;
 }
 
-const RETURNING = 'RETURNING customer_key_hash, external_id, meld_customer_id, created_at';
+const COLUMNS = 'customer_key_hash, external_id, meld_customer_id, has_email, created_at';
+const RETURNING = `RETURNING ${COLUMNS}`;
 
 /** The no-op update makes a conflicting insert return the row that already holds the key. */
 const ENSURE_QUERY =
@@ -27,12 +31,15 @@ const ATTACH_QUERY =
   'UPDATE meld_customers SET meld_customer_id = COALESCE(meld_customer_id, $2) ' +
   `WHERE customer_key_hash = $1 ${RETURNING}`;
 
-const FIND_QUERY = 'SELECT customer_key_hash, external_id, meld_customer_id, created_at FROM meld_customers WHERE customer_key_hash = $1';
+const EMAIL_QUERY = 'UPDATE meld_customers SET has_email = TRUE WHERE customer_key_hash = $1';
+
+const FIND_QUERY = `SELECT ${COLUMNS} FROM meld_customers WHERE customer_key_hash = $1`;
 
 const toCustomer = (row: Row): CustomerRow => ({
   keyHash: row.customer_key_hash,
   externalId: row.external_id,
   meldCustomerId: row.meld_customer_id ?? undefined,
+  hasEmail: row.has_email,
   createdAt: row.created_at,
 });
 
@@ -55,5 +62,10 @@ export class CustomerStore {
     const result = await this.db.query<Row>(ATTACH_QUERY, [keyHash, meldCustomerId]);
     const row = result.rows[0];
     return row === undefined ? undefined : toCustomer(row);
+  }
+
+  /** Records that Meld accepted an email for this customer. */
+  async markEmail(keyHash: string): Promise<void> {
+    await this.db.query(EMAIL_QUERY, [keyHash]);
   }
 }

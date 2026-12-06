@@ -391,7 +391,7 @@ describe('the v5 -> v6 migration', () => {
       const applied = await query(schema, 'SELECT version FROM schema_migrations ORDER BY version');
       // Not just [5, 6]: `openIn` always walks to `SCHEMA_VERSION`, so a database stamped at 5
       // takes every later step in one boot.
-      expect(applied.map((r) => Number(r.version))).toEqual([5, 6, 7, 8, 9, 10]);
+      expect(applied.map((r) => Number(r.version))).toEqual([5, 6, 7, 8, 9, 10, 11]);
     } finally {
       await dropSchema(schema);
     }
@@ -682,7 +682,7 @@ describe('the real migration chain', () => {
       const applied = await query(schema, 'SELECT version FROM schema_migrations ORDER BY version');
       // Every step, in order, not just the last one. A chain that skipped a step and stamped the
       // end version would leave a shape this build reads against columns that do not exist.
-      expect(applied.map((r) => Number(r.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(applied.map((r) => Number(r.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     } finally {
       await dropSchema(schema);
     }
