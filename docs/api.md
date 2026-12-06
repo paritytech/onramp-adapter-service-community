@@ -870,6 +870,19 @@ the rail and is not part of this contract.
 waiting for your payment" from "you cancelled this". It is not a status: a cancelled request whose
 status is still live is not a contradiction.
 
+`surface` says how the request is paid: `widget` (`POST /session`), `card` or `bank`
+(`POST /order`).
+
+| Field | Present |
+| --- | --- |
+| `paymentInstructions` | A `bank` request, while it is `session_opened`, `expiresAt` has not passed and the caller has not cancelled. The same object `POST /order` gave. |
+| `paymentReference` | A `bank` request whose details name a `reference`. It stays after the request ends, so a transfer sent late can be traced with the provider. |
+| `expiresAt` | For a `bank` request, the time to pay by. |
+
+Once a transfer is seen, the bank details go: a second transfer to them would be a second
+payment. A `card` request carries neither field. Its checkout is never stored; repeat
+`POST /order` with the same key to get it again.
+
 The settlement surface (`serviceProviderWidgetUrl`, `widgetUrl`, `expiresAt`) is carried only while
 the request is non-terminal, the rail's expiry has not passed, and the caller has not cancelled, so
 a buyer who closed the tab can be sent back. A dead capture page would invite a second payment. No

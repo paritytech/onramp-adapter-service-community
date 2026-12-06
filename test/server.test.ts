@@ -1633,6 +1633,7 @@ describe('the funding surface', () => {
         serviceProviderWidgetUrl: 'https://meldcrypto.com/session/meld-1',
         widgetUrl: 'https://meldcrypto.com/s/meldwidget',
         expiresAt: 1_800_000_000_000,
+        surface: 'widget',
         createdAt: 1_700_000_000_000,
         updatedAt: 1_700_000_000_100,
         history: [

@@ -11,7 +11,7 @@
 import type { FundingFailure } from '../contract.js';
 import type { Direction, RailName } from '../rail.js';
 import { TERMINAL_STATES, type FundingState } from './state.js';
-import type { PaymentInstructions, Surface } from './surface.js';
+import { paymentDisclosure, type PaymentDisclosure, type PaymentInstructions, type Surface } from './surface.js';
 
 /** One entry in a request's status timeline: a state and the instant it reached it. */
 export interface TimelineEntry {
@@ -184,7 +184,7 @@ export function directionTermsViolation(record: FundingRecord): string | undefin
  * while the request is still live (see `serviceProviderWidgetUrl` below). The `rail` is surfaced
  * so a caller's support and recovery can be rail-aware.
  */
-export interface FundingRequestDto {
+export interface FundingRequestDto extends PaymentDisclosure {
   id: string;
   rail: RailName;
   /** Which way this request moves value. Always present; absent on the wire never meant `buy`. */
@@ -315,6 +315,7 @@ export function toFundingRequestDto(record: FundingRecord, now: number): Funding
     ...(live && record.expires_at !== undefined ? { expiresAt: record.expires_at } : {}),
     ...(record.cancelled_at === undefined ? {} : { cancelledAt: record.cancelled_at }),
     ...(live ? depositDisclosure(record) : {}),
+    ...paymentDisclosure(record, live),
     createdAt: record.created_at,
     updatedAt: record.updated_at,
     history: record.status_history,
