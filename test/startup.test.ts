@@ -655,7 +655,7 @@ afterEach(async () => {
     expect(pinned).toHaveLength(2);
   });
 
-  it('prices a headless quote at the headless Meld version when headless is enabled', async () => {
+  it('serves headless quotes and the customer handshake when headless is enabled', async () => {
     const seen: { url: string; version: string | undefined }[] = [];
     const card = { name: 'CREDIT_DEBIT_CARD', paymentType: 'CARD', limits: { currencyCode: 'USD', min: '5', max: '3000' } };
     const server = http.createServer((req, res) => {
@@ -682,7 +682,8 @@ afterEach(async () => {
     const path = await writeConfig('headless', `http://127.0.0.1:${String(typeof address === 'object' && address ? address.port : 0)}`);
     const raw = JSON.parse(await readFile(path, 'utf8')) as Record<string, Record<string, unknown>>;
     raw.meld = { ...raw.meld, headless: { enabled: true, providers: ['BANXA'] } };
-    raw.customer = { token_key: { mode: 'env', var: 'UNREAD_AT_BOOT' } };
+    raw.customer = { token_key: { mode: 'env', var: 'TEST_CUSTOMER_KEY' } };
+    process.env.TEST_CUSTOMER_KEY = 'k'.repeat(32);
     await writeFile(path, JSON.stringify(raw));
     handle = await start(path, { write: () => undefined });
 
@@ -695,6 +696,9 @@ afterEach(async () => {
     expect(quote.statusCode).toBe(200);
     expect(quote.json().quotes).toHaveLength(1);
     expect(seen.at(-1)).toEqual({ url: '/payments/crypto/quote?integrationMode=HEADLESS', version: '2026-11-01' });
+
+    const challenge = await handle.app.inject({ method: 'POST', url: '/customer/challenge', headers: { 'x-dev-product-id': 'app.dot' } });
+    expect(challenge.statusCode).toBe(200);
   });
 
   it('gives the worker the configured observation window, not a constant', async () => {

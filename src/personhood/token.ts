@@ -49,10 +49,17 @@ function keyFor(key: TokenKey): Promise<CryptoKey | Uint8Array> {
 /**
  * Mint a JWT naming the proven person (sub = alias) for the given product (aud).
  * `aud` is the product id, so a token minted for one product cannot be spent by another.
+ * `claims` are extra signed claims; `verifyToken` returns them.
  */
-export async function mintToken(key: TokenKey, sub: string, aud: string, ttlSeconds: number): Promise<string> {
+export async function mintToken(
+  key: TokenKey,
+  sub: string,
+  aud: string,
+  ttlSeconds: number,
+  claims: Readonly<Record<string, string>> = {},
+): Promise<string> {
   const jwk = await keyFor(key);
-  return new SignJWT({})
+  return new SignJWT({ ...claims })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(sub)
     .setAudience(aud)
@@ -71,7 +78,7 @@ export async function verifyToken(
   key: TokenKey,
   token: string,
   allowedAudiences: readonly string[],
-): Promise<{ sub: string; aud: string }> {
+): Promise<{ sub: string; aud: string; claims: Readonly<Record<string, unknown>> }> {
   const jwk = await keyFor(key);
   const { payload } = await jwtVerify(token, jwk, {
     algorithms: ['HS256'],
@@ -89,7 +96,7 @@ export async function verifyToken(
   if (typeof payload.aud !== 'string') {
     throw new Error('token audience is not a single value');
   }
-  return { sub: payload.sub, aud: payload.aud };
+  return { sub: payload.sub, aud: payload.aud, claims: payload };
 }
 
 /** Return the base64url-encoded raw bytes (what `jose`'s oct key `k` expects). */

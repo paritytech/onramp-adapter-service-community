@@ -10,11 +10,11 @@
 
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 
-import { hkdfSync } from 'node:crypto';
 
 import { serial } from './background.js';
 import { loadConfig, type Config } from './config.js';
 import { ChainflipRail } from './chainflip/rail.js';
+import { CustomerAuth } from './customer/auth.js';
 import { FundingStore } from './funding/store.js';
 import { startWorker, type RailObservation } from './funding/worker.js';
 import { startSupportedRefresh, type RefreshJob } from './supported/refresh.js';
@@ -31,7 +31,8 @@ import { PersonhoodService, type PersonhoodDeps } from './personhood.js';
 import { chainReader } from './personhood/chain.js';
 import { commitmentsFrom } from './personhood/source.js';
 import { validateWithCommitment } from './personhood/verifiablejs.js';
-import { resolveSecret } from './secret.js';
+import type { HeadlessServices } from './routes/context.js';
+import { deriveKey, resolveSecret } from './secret.js';
 import { buildServer } from './server.js';
 
 // The asset the refresh walks in both directions; the table is crypto-keyed so more are additive.
@@ -144,6 +145,7 @@ export async function start(
   // built and nothing is resolved.
   const personhood =
     cfg.auth.mode === 'personhood' ? await buildPersonhood(cfg) : undefined;
+  const headlessServices = await buildHeadless(cfg);
 
   // The durable funding store: the status surface answers from it and the worker advances it,
   // so a restart resumes from the persisted requests rather than losing in-flight work.
@@ -198,6 +200,7 @@ export async function start(
         ),
       personhood,
       logDestination,
+      headlessServices,
     );
     // A non-optional handle for the callbacks below: `app` has to be declared outside this block
     // so the `catch` can close it, and TypeScript cannot narrow a mutable binding inside a closure.
@@ -512,6 +515,13 @@ export async function verifyAssetCodes(
  */
 const JWT_KEY_MIN_BYTES = 32;
 
+/** The services behind the headless routes, or nothing while headless is off. */
+async function buildHeadless(cfg: Config): Promise<HeadlessServices | undefined> {
+  if (!cfg.meld.headless.enabled || cfg.customer === undefined) return undefined;
+  const key = await resolveSecret(cfg.customer.token_key, { minBytes: JWT_KEY_MIN_BYTES, name: 'customer.token_key' });
+  return { auth: CustomerAuth.from(key, cfg.customer) };
+}
+
 /**
  * Build the personhood handshake service from config.
  *
@@ -530,8 +540,8 @@ export async function buildPersonhood(cfg: Config): Promise<PersonhoodService> {
     minBytes: JWT_KEY_MIN_BYTES,
     name: 'auth.personhood.jwt_key',
   });
-  const challengeKey = new Uint8Array(hkdfSync('sha256', jwtSecret.expose(), Buffer.alloc(0), Buffer.from('onramp:challenge'), 32));
-  const tokenKey = { secret: new Uint8Array(hkdfSync('sha256', jwtSecret.expose(), Buffer.alloc(0), Buffer.from('onramp:jwt'), 32)) };
+  const challengeKey = deriveKey(jwtSecret, 'onramp:challenge');
+  const tokenKey = { secret: deriveKey(jwtSecret, 'onramp:jwt') };
 
   const reader = chainReader(personhood.people_rpc_url);
   const deps: PersonhoodDeps = {

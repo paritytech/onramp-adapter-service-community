@@ -13,6 +13,8 @@ unauthenticated remainder is `GET /health`, `GET /meld/return` and the two hands
 | --- | --- | --- |
 | `POST /api/v1/auth/challenge` | none | Mints a fresh 56-byte blind challenge. No auth, rate-limited. |
 | `POST /api/v1/auth/redeem` | none | Exchanges a challenge + ring-VRF proof for a JWT valid for `token_ttl_s`. Verifies against the People-chain commitment. |
+| `POST /customer/challenge` | none | Headless only. A challenge for the caller's customer key. |
+| `POST /customer/token` | none | Headless only. Exchanges a signed challenge for a customer token valid for `customer.token_ttl_s`. |
 | `GET /assets` | none | What Meld currently calls each asset this deployment serves, from the `assets` config: `{assets: [{asset, code, chain, deliverable}]}`. Clients send these codes rather than keeping their own copy. See "`GET /assets`" below. |
 | `GET /supported/countries` | `GET /network-partner/supported/countries` | The region dropdown: every country Meld on-ramps (or off-ramps, on `direction: "sell"`), name-sorted. Read **unkeyed**, so it is deliberately wider than what this account can deliver; whether a country actually routes is answered per selection by `GET /supported`. |
 | `GET /supported` | `GET /network-partner/supported/routes/...` | The payment methods and fiat min/max for one `(country, destination)`, with the country's default fiat resolved first. Empty `methods` means the corridor is not served here. The provider roster is dropped on the way out, because this service never names a provider. |
@@ -608,6 +610,37 @@ client's word. A valid proof recovers the caller's contextual **alias**, which t
 { "token": "eyJ...", "expiresAtMs": 1800000000000 }
 ```
 
+## `POST /customer/challenge` and `POST /customer/token`
+
+The customer key handshake, present only while `meld.headless.enabled` is `true` (otherwise 404).
+Both routes need an authenticated caller, as every route but the personhood handshake does.
+
+The customer key is an sr25519 key the product derives for the buyer. It is what makes the same
+buyer the same Meld customer on a later visit. The service stores only
+`blake2b-256("onramp:meld-customer-key:" || productId || publicKey)`, never the key.
+
+`challenge` takes no body and answers `{ "challenge": "<base64url, 56 bytes>" }`. The challenge is
+valid for `customer.challenge_ttl_ms`, and only for the caller it was issued to.
+
+`token` takes the challenge and the key's signature over the bytes
+`"onramp:customer-key:v1:" || challenge` (the 56 raw bytes, not their base64url text):
+
+```json
+{
+  "challenge": "<base64url, from /customer/challenge>",
+  "publicKey": "<base64url, 32 bytes>",
+  "signature": "<base64url, 64 bytes>"
+}
+```
+
+```json
+{ "token": "eyJ...", "expiresAtMs": 1800000000000 }
+```
+
+The token is bound to the product and to the caller. A bad challenge, signature or token is
+`401 Other{ CUSTOMER_UNAUTHORIZED }`: get a new challenge and a new token. A new personhood grant
+does not help.
+
 ## `POST /funding/:id/cancel`
 
 **Cancelling withdraws the payment surface without concluding the request.** `cancelled_at` is a
@@ -777,6 +810,7 @@ deliberate exception: a `BelowMinimum` / `AboveMaximum` refusal carries the effe
 | 400 | `Other{ PAYMENT_METHOD_UNSUPPORTED }` | The live corridor for this `(country, fiat, destination, direction)` does not offer the requested `paymentMethodType`. Ask `GET /supported` for the ones it does. Not retryable as sent. |
 | 400 | `Other{ MALFORMED_REQUEST }` | Body did not parse, named an unexpected field, or a field failed its bounds. **Which field is in the log against this `request_id`, never in the body**, so an integrator debugging a 400 needs the server's log line and not just the response. |
 | 401 | `Other{ UNAUTHORIZED }` | Caller not verified. |
+| 401 | `Other{ CUSTOMER_UNAUTHORIZED }` | The customer key handshake failed, or the customer token is not valid for this caller. Run the handshake again. |
 | 400 | `RouteWithdrawn` | The operator has disabled session creation. |
 | 400 | `Other{ UNKNOWN_RAIL }` | A rail this build knows but this deployment has not wired. |
 | 400 | `Other{ AMOUNT_REJECTED }` | A provider turned the amount down without naming a bound (Meld's `INVALID_AMOUNT`). Not retryable as sent; the remedy is a different amount. Unlike `BelowMinimum`/`AboveMaximum`, there is no `value` to show. |

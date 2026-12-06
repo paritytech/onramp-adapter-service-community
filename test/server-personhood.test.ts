@@ -1,6 +1,9 @@
 import type { FastifyInstance } from 'fastify';
+import { stringToU8a, u8aConcat } from '@polkadot/util';
+import { sr25519PairFromSeed, sr25519Sign } from '@polkadot/util-crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CustomerAuth, SIGNED_PREFIX } from '../src/customer/auth.js';
 import { PersonhoodService, type PersonhoodDeps } from '../src/personhood.js';
 import { mintToken } from '../src/personhood/token.js';
 import { buildServer } from '../src/server.js';
@@ -403,5 +406,34 @@ describe('the per-person rate-limit bucket', () => {
 
     expect((await quote(app, forged)).statusCode).toBe(401);
     expect((await quote(app, `Bearer ${await tokenFor('0xada')}`)).statusCode).toBe(200);
+  });
+});
+
+describe('customer key handshake routes', () => {
+  const headers = { 'x-dev-product-id': PRODUCT };
+  const post = (server: FastifyInstance, url: string, payload: object, withCaller = true) =>
+    server.inject({ method: 'POST', url, payload, ...(withCaller ? { headers } : {}) });
+
+  it('do not exist while headless is off', async () => {
+    app = await buildServer(config(), stubOnramp);
+    expect((await post(app, '/customer/challenge', {})).statusCode).toBe(404);
+  });
+
+  it('turn a signed challenge into a customer token, for an authenticated caller only', async () => {
+    const auth = new CustomerAuth({ challengeKey: TOKEN_KEY, tokenKey: { secret: TOKEN_KEY }, challengeTtlMs: 60_000, tokenTtlSeconds: 900 });
+    app = await buildServer(config(), stubOnramp, undefined, undefined, { auth });
+    const key = sr25519PairFromSeed(new Uint8Array(32).fill(7));
+
+    const { challenge } = (await post(app, '/customer/challenge', {})).json<{ challenge: string }>();
+    const signature = wire(sr25519Sign(u8aConcat(stringToU8a(SIGNED_PREFIX), Buffer.from(challenge, 'base64url')), key));
+    const proof = { challenge, publicKey: wire(key.publicKey), signature };
+
+    const redeemed = await post(app, '/customer/token', proof);
+    expect(redeemed.statusCode).toBe(200);
+    expect(redeemed.json()).toMatchObject({ token: expect.any(String), expiresAtMs: expect.any(Number) });
+
+    expect((await post(app, '/customer/token', { ...proof, signature: 'short' })).statusCode).toBe(400);
+    expect((await post(app, '/customer/challenge', {}, false)).statusCode).toBe(401);
+    expect((await post(app, '/customer/token', proof, false)).statusCode).toBe(401);
   });
 });

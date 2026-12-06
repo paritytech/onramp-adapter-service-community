@@ -12,6 +12,7 @@
  * from a secret manager.
  */
 
+import { hkdfSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { inspect } from 'node:util';
 
@@ -86,6 +87,10 @@ export async function resolveSecret(
 
   return new Secret(value);
 }
+
+/** A 32-byte key for one purpose. Keys under different labels are unrelated to each other. */
+export const deriveKey = (secret: Secret, label: string): Uint8Array =>
+  new Uint8Array(hkdfSync('sha256', secret.expose(), Buffer.alloc(0), Buffer.from(label), 32));
 
 async function readSecretFile(path: string): Promise<string> {
   try {
