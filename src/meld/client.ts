@@ -89,7 +89,7 @@ const SESSION_TYPE: Readonly<Record<Direction, 'BUY' | 'SELL'>> = Object.freeze(
  * observed to round-trip. A wrong path here answers 404, but boot never calls it (the probe is a
  * quote), so nothing catches it before a buyer does.
  */
-const QUOTE = '/payments/crypto/quote';
+export const QUOTE = '/payments/crypto/quote';
 const CREATE_WIDGET_SESSION = '/crypto/session/widget';
 const transactionPath = (id: string) => `/payments/transactions/${encodeURIComponent(id)}`;
 /**
@@ -167,7 +167,7 @@ const quoteSchema = z
  */
 const quoteEnvelope = z.object({ quotes: z.array(z.unknown()).nullish() }).loose();
 
-type MeldQuote = z.infer<typeof quoteSchema>;
+export type MeldQuote = z.infer<typeof quoteSchema>;
 
 const providerFilter = ({ serviceProviders }: { serviceProviders?: readonly string[] }) =>
   serviceProviders === undefined ? {} : { serviceProviders };
@@ -400,6 +400,41 @@ const TRANSACTION_NOT_YET_CREATED = 'TRANSACTION_FETCH_BY_SESSION_NOT_YET_CREATE
 const transactionBySessionPath = (sessionId: string) =>
   `/payments/transactions/sessions/${encodeURIComponent(sessionId)}`;
 
+type QuoteBody = Record<string, string | readonly string[]>;
+
+/** A buy's quote body, refused before anything is sent when its legs are crossed. */
+export function buyQuoteBody(params: QuoteParams): QuoteBody {
+  assertLegs('buy', params.sourceCurrencyCode, params.destinationCurrencyCode);
+  return {
+    countryCode: params.countryCode,
+    sourceCurrencyCode: params.sourceCurrencyCode,
+    destinationCurrencyCode: params.destinationCurrencyCode,
+    sourceAmount: params.sourceAmount,
+    paymentMethodType: params.paymentMethodType,
+    ...providerFilter(params),
+  };
+}
+
+/** The readable offers of a quote answer; one provider's bad payload does not discard the others. */
+export function readQuotes(body: unknown): MeldQuote[] {
+  const offers = readMeld(quoteEnvelope, body, 'quote').quotes ?? [];
+  const readable = offers.flatMap((offer) => {
+    const parsed = quoteSchema.safeParse(offer);
+    return parsed.success ? [parsed.data] : [];
+  });
+
+  // Every offer unreadable when there were offers to read is systemic (a changed response
+  // shape rather than one provider having a bad minute), so it stays an upstream failure.
+  // A partial drop is not reported anywhere, which is a real if minor gap: this client is
+  // constructed before the logger exists, deliberately, because it must not depend on the
+  // server. Serving the readable offers beats discarding them to preserve a log line.
+  if (offers.length > 0 && readable.length === 0) {
+    throw upstreamUnavailable(`Meld returned ${String(offers.length)} quotes, none readable.`);
+  }
+
+  return readable;
+}
+
 // --- client -----------------------------------------------------------------
 
 export class MeldClient {
@@ -441,15 +476,7 @@ export class MeldClient {
    * the caller solving for the fiat against forward quotes, not by a reverse question.
    */
   async quote(params: QuoteParams): Promise<MeldQuote[]> {
-    assertLegs('buy', params.sourceCurrencyCode, params.destinationCurrencyCode);
-    return this.postQuote({
-      countryCode: params.countryCode,
-      sourceCurrencyCode: params.sourceCurrencyCode,
-      destinationCurrencyCode: params.destinationCurrencyCode,
-      sourceAmount: params.sourceAmount,
-      paymentMethodType: params.paymentMethodType,
-      ...providerFilter(params),
-    });
+    return this.postQuote(buyQuoteBody(params));
   }
 
   /**
@@ -490,25 +517,8 @@ export class MeldClient {
    * this line. Duplicating the partial-offer handling per direction would give the sell path its
    * own copy of the rule that one bad provider must not discard the others.
    */
-  private async postQuote(request: Record<string, string | readonly string[]>): Promise<MeldQuote[]> {
-    const body = await this.send('POST', QUOTE, request);
-
-    const offers = readMeld(quoteEnvelope, body, 'quote').quotes ?? [];
-    const readable = offers.flatMap((offer) => {
-      const parsed = quoteSchema.safeParse(offer);
-      return parsed.success ? [parsed.data] : [];
-    });
-
-    // Every offer unreadable when there were offers to read is systemic (a changed response
-    // shape rather than one provider having a bad minute), so it stays an upstream failure.
-    // A partial drop is not reported anywhere, which is a real if minor gap: this client is
-    // constructed before the logger exists, deliberately, because it must not depend on the
-    // server. Serving the readable offers beats discarding them to preserve a log line.
-    if (offers.length > 0 && readable.length === 0) {
-      throw upstreamUnavailable(`Meld returned ${String(offers.length)} quotes, none readable.`);
-    }
-
-    return readable;
+  private async postQuote(request: QuoteBody): Promise<MeldQuote[]> {
+    return readQuotes(await this.send('POST', QUOTE, request));
   }
 
   /**

@@ -39,6 +39,11 @@ export type RailName = (typeof RAIL_NAMES)[number];
  * registry by two and leave `service_provider`, the catalog and the worker unable to say which
  * half of the pair they meant.
  */
+/** Where a buy is checked out: in the provider's widget, or inside the product. */
+export const INTEGRATIONS = ['widget', 'headless'] as const;
+
+export type Integration = (typeof INTEGRATIONS)[number];
+
 export const DIRECTIONS = ['buy', 'sell'] as const;
 
 /**
@@ -76,6 +81,7 @@ interface RailLegs {
 export interface RailBuyQuote extends RailLegs {
   direction: 'buy';
   sourceAmount: string;
+  integration?: Integration | undefined;
 }
 
 /**

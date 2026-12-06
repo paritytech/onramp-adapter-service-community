@@ -767,7 +767,7 @@ describe('reporting providers a live quote misses', () => {
   const settle = () => new Promise((resolve) => setImmediate(resolve));
 
   /** A rail whose quote answers or fails as given, and the suspicions the service reports. */
-  const harness = (quote: () => Promise<unknown[]>, discovery = fakeDiscovery({ methods: [both] })) => {
+  const harness = (quote: FakeMeld['quote'], discovery = fakeDiscovery({ methods: [both] })) => {
     const rail = new FakeMeld();
     rail.quote = quote;
     const suspect = vi.fn<(keys: readonly HealthKey[]) => void>();
@@ -781,6 +781,15 @@ describe('reporting providers a live quote misses', () => {
     await vi.waitFor(() => {
       expect(suspect).toHaveBeenCalledWith([{ provider: 'BANXA', direction: 'buy', category: 'card', scope: 'US' }]);
     });
+  });
+
+  it('asks the rail for headless offers and reports no provider they leave out', async () => {
+    const quote = vi.fn(async (_input: RailQuote): Promise<unknown[]> => [{ serviceProvider: 'TRANSAK' }]);
+    const { svc, suspect } = harness(quote);
+    await svc.quote(quoteBody({ sourceAmount: '100', integration: 'headless' }));
+    await settle();
+    expect(quote.mock.calls[0]?.[0]).toMatchObject({ direction: 'buy', integration: 'headless' });
+    expect(suspect).not.toHaveBeenCalled();
   });
 
   it('reports nothing when the amount is outside the missing provider\'s own limits', async () => {

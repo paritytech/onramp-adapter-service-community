@@ -18,7 +18,7 @@ import { mintToken } from '../src/personhood/token.js';
 import { buildPersonhood, start, verifyAssetCodes, verifyKey } from '../src/startup.js';
 import { upstreamUnavailable } from '../src/contract.js';
 import type { Config } from '../src/config.js';
-import { TEST_ASSETS, config, createRequest, fakeSocket, fundingRecord, personhoodConfig, rawConfig, withSocket } from './fixtures.js';
+import { TEST_ASSETS, config, createRequest, fakeSocket, fundingRecord, personhoodConfig, quoteRequestBody, rawConfig, withSocket } from './fixtures.js';
 
 /** Just the levels `verifyKey` uses, so a plain object substitutes for pino. */
 const recorder = () => {
@@ -653,6 +653,48 @@ afterEach(async () => {
     });
     expect(lines.join('')).toContain('provider BANXA buy card failed a probe round in US/USD');
     expect(pinned).toHaveLength(2);
+  });
+
+  it('prices a headless quote at the headless Meld version when headless is enabled', async () => {
+    const seen: { url: string; version: string | undefined }[] = [];
+    const card = { name: 'CREDIT_DEBIT_CARD', paymentType: 'CARD', limits: { currencyCode: 'USD', min: '5', max: '3000' } };
+    const server = http.createServer((req, res) => {
+      seen.push({ url: req.url ?? '', version: req.headers['meld-version'] as string | undefined });
+      let raw = '';
+      req.on('data', (chunk: Buffer) => {
+        raw += chunk.toString();
+      });
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        if (req.method === 'GET') {
+          res.end(JSON.stringify([{ partner: 'BANXA', paymentMethods: [card] }]));
+          return;
+        }
+        // The boot check asks for each configured code and reads it back, so the answer echoes it.
+        const { destinationCurrencyCode } = JSON.parse(raw) as { destinationCurrencyCode: string };
+        const offer = { serviceProvider: 'BANXA', integrationMode: 'HEADLESS', sourceAmount: '100', sourceCurrencyCode: 'USD', destinationAmount: '24', destinationCurrencyCode };
+        res.end(JSON.stringify({ quotes: [offer] }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    meld = server;
+    const address = server.address();
+    const path = await writeConfig('headless', `http://127.0.0.1:${String(typeof address === 'object' && address ? address.port : 0)}`);
+    const raw = JSON.parse(await readFile(path, 'utf8')) as Record<string, Record<string, unknown>>;
+    raw.meld = { ...raw.meld, headless: { enabled: true, providers: ['BANXA'] } };
+    raw.customer = { token_key: { mode: 'env', var: 'UNREAD_AT_BOOT' } };
+    await writeFile(path, JSON.stringify(raw));
+    handle = await start(path, { write: () => undefined });
+
+    const quote = await handle.app.inject({
+      method: 'POST',
+      url: '/quote',
+      headers: { 'x-dev-product-id': 'app.dot' },
+      payload: { ...quoteRequestBody(), integration: 'headless' },
+    });
+    expect(quote.statusCode).toBe(200);
+    expect(quote.json().quotes).toHaveLength(1);
+    expect(seen.at(-1)).toEqual({ url: '/payments/crypto/quote?integrationMode=HEADLESS', version: '2026-11-01' });
   });
 
   it('gives the worker the configured observation window, not a constant', async () => {

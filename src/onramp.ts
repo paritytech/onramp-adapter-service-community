@@ -425,15 +425,17 @@ export class Onramp {
     const priced =
       direction === 'sell'
         ? ({ ...legs, direction, cryptoAmount: committedTerm(request.cryptoAmount, 'cryptoAmount', direction) } as const)
-        : ({ ...legs, direction, sourceAmount: committedTerm(request.sourceAmount, 'sourceAmount', direction) } as const);
+        : ({ ...legs, direction, sourceAmount: committedTerm(request.sourceAmount, 'sourceAmount', direction), integration: request.integration } as const);
+    // A headless answer names only headless providers, so a provider absent from it is not down.
+    const watched = rail.provider === 'meld' && request.integration !== 'headless';
     let quotes: unknown[];
     try {
       quotes = await rail.quote(priced);
     } catch (error) {
-      if (rail.provider === 'meld') void this.reportMissing(priced, { error });
+      if (watched) void this.reportMissing(priced, { error });
       throw unpricedQuote(error) ?? error;
     }
-    if (rail.provider === 'meld') void this.reportMissing(priced, { quotes });
+    if (watched) void this.reportMissing(priced, { quotes });
     const terms = { direction, code: destination.code, paymentMethodType: request.paymentMethodType, country: request.country };
     const offered = quotes.filter((quote) => {
       const provider = offeredBy(quote);

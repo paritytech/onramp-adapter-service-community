@@ -22,8 +22,10 @@ import { pinnedQuote, startProviderProbes } from './health/probe.js';
 import { MeldClient, MeldHttpError } from './meld/client.js';
 import { ASSET_IDS, ASSETS, AssetCatalog, installCatalog, type AssetId } from './meld/catalog.js';
 import { MeldDiscovery } from './meld/discovery.js';
+import { MeldHeadlessQuotes } from './meld/headless/quote.js';
 import { Onramp } from './onramp.js';
 import { MeldRail } from './meld/rail.js';
+import { MeldTransport } from './meld/transport.js';
 import { DIRECTIONS, type RailName, type RailRegistry } from './rail.js';
 import { PersonhoodService, type PersonhoodDeps } from './personhood.js';
 import { chainReader } from './personhood/chain.js';
@@ -95,7 +97,13 @@ export async function start(
   const apiKey = await resolveSecret(cfg.meld.api_key);
 
   const meld = new MeldClient(cfg.meld.base_url, apiKey, cfg.meld.api_version, cfg.meld.timeout_ms);
-  const meldRail = new MeldRail(meld);
+  const headless = cfg.meld.headless.enabled
+    ? new MeldTransport(cfg.meld.base_url, apiKey, cfg.meld.timeout_ms).at(cfg.meld.headless.api_version)
+    : undefined;
+  const meldRail = new MeldRail(
+    meld,
+    headless === undefined ? undefined : new MeldHeadlessQuotes(headless, cfg.meld.headless.providers),
+  );
 
   // Live capability discovery over Meld's route catalog. Reading it at runtime is what makes the
   // supported-region set and the amount bounds dynamic instead of hand-maintained. `account` scope

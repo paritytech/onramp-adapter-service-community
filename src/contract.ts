@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { isKnownCrypto } from './meld/catalog.js';
 import { MINOR_UNIT_DECIMAL } from './money.js';
 
-import { DEFAULT_DIRECTION, DIRECTIONS, RAIL_NAMES } from './rail.js';
+import { DEFAULT_DIRECTION, DEFAULT_RAIL, DIRECTIONS, INTEGRATIONS, RAIL_NAMES } from './rail.js';
 
 // --- failures ---------------------------------------------------------------
 
@@ -410,10 +410,18 @@ export const quoteRequest = z
     /** Which funding rail to quote. Absent defaults to `RAIL_NAMES[0]` (meld today). See `src/rail.ts`. */
     rail: z.enum(RAIL_NAMES).optional(),
     direction,
+    /** Absent means `widget`. `headless` prices a buy on the Meld rail only. */
+    integration: z.enum(INTEGRATIONS).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
     directionalFields(value, ctx, false);
+    if (
+      value.integration === 'headless' &&
+      ((value.direction ?? DEFAULT_DIRECTION) !== 'buy' || (value.rail ?? DEFAULT_RAIL) !== 'meld')
+    ) {
+      ctx.addIssue({ code: 'custom', path: ['integration'], message: 'Headless is a buy on the meld rail.' });
+    }
   });
 
 /** The body behind `POST /session`: everything needed to open one chargeable settlement surface. */

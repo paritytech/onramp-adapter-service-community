@@ -26,6 +26,8 @@
  */
 
 import type { MeldClient, MeldTransaction } from './client.js';
+import type { MeldHeadlessQuotes } from './headless/quote.js';
+import { reject } from '../contract.js';
 import { canonicalizeDisclosedAddress } from '../address.js';
 import type { FundingRecord } from '../funding/types.js';
 import type { RailObservation, TransactionMapper } from '../funding/worker.js';
@@ -77,7 +79,10 @@ const MELD_STATUS_TO_STATE: TransactionMapper = (status) => {
 export class MeldRail implements FundingRail, MeldTransactionReader {
   readonly provider = 'meld' as const;
 
-  constructor(private readonly client: MeldClient) {}
+  constructor(
+    private readonly client: MeldClient,
+    private readonly headless?: MeldHeadlessQuotes,
+  ) {}
 
   /**
    * Price a corridor, either way round.
@@ -101,6 +106,15 @@ export class MeldRail implements FundingRail, MeldTransactionReader {
         cryptoAmount: input.cryptoAmount,
         paymentMethodType: input.paymentMethodType,
       });
+    }
+    if (input.integration === 'headless') {
+      if (this.headless === undefined) {
+        throw reject(
+          { tag: 'Other', value: { code: 'HEADLESS_UNAVAILABLE', message: 'Headless checkout is not available.' } },
+          'A headless quote was asked for while meld.headless.enabled is false.',
+        );
+      }
+      return this.headless.quote(input);
     }
     return this.client.quote(input);
   }

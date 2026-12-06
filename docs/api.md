@@ -386,6 +386,14 @@ pay. Omitting it is a local `MALFORMED_REQUEST`, before any upstream call.
 }
 ```
 
+`integration` is optional: `widget` (default) or `headless`. `headless` is a buy on the `meld`
+rail only, and returns only the offers a buyer can pay inside the product, from the providers in
+`meld.headless.providers`. Each offer is Meld's row at `meld.headless.api_version`, untouched: it
+carries `integrationMode: "HEADLESS"` and the fee breakdown as a `fees` object (`items`,
+`totalDeducted`, `totalInvoiced`) instead of `totalFee`, `transactionFee` and `networkFee`.
+While `meld.headless.enabled` is `false` it is refused with `HEADLESS_UNAVAILABLE`, before any
+upstream call.
+
 `200 OK`, with every fee component intact, because the deposit over-estimation only closes if the
 breakdown is complete:
 
