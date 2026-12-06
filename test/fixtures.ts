@@ -259,6 +259,7 @@ export const fundingRecord = (overrides: Partial<FundingRecord> = {}): FundingRe
   widget_url: undefined,
   hosted_widget_url: undefined,
   expires_at: undefined,
+  surface: 'widget',
   status: 'session_opened',
   status_history: [{ status: 'session_opened', at: 1_700_000_000_000 }],
   created_at: 1_700_000_000_000,

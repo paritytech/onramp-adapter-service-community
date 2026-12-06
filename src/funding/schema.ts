@@ -21,10 +21,11 @@
 import { GLOBAL_SCOPE, PROVIDER_STATES } from '../health/types.js';
 import { METHOD_CATEGORIES } from '../meld/discovery.js';
 import { DIRECTIONS } from '../rail.js';
+import { MELD_CUSTOMERS_TABLE, ORDER_COLUMNS, SURFACE_CONSTRAINT } from './schema-headless.js';
 import { FUNDING_STATES } from './state.js';
 
 /** The current schema version. Bump with each migration added here. */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /** A migration: bring the previous version's rows to this version's shape. */
 export interface Migration {
@@ -528,6 +529,16 @@ export const MIGRATIONS: readonly Migration[] = [
     /** v8 -> v9: keep each method's per-provider limits, and record provider health. */
     sql: [`ALTER TABLE supported_corridors ADD COLUMN${SUPPORTED_CORRIDORS_PROVIDERS_COLUMN}`, PROVIDER_HEALTH_TABLE],
   },
+  {
+    from: 9,
+    to: 10,
+    /** v9 -> v10: how a request is paid and its Meld order, and the customers behind headless buys. */
+    sql: [
+      ...ORDER_COLUMNS.map((column) => `ALTER TABLE funding_requests ADD COLUMN${column}`),
+      `ALTER TABLE funding_requests ADD ${SURFACE_CONSTRAINT}`,
+      MELD_CUSTOMERS_TABLE,
+    ],
+  },
 ];
 
 /**
@@ -585,6 +596,7 @@ export function freshSchema(): string[] {
       // table.
       DEPOSIT_COLUMNS.map((column) => `${column},`).join('') +
       DEPOSIT_CONFLICT_COLUMNS.map((column) => `${column},`).join('') +
+      ORDER_COLUMNS.map((column) => `${column},`).join('') +
       // The vocabulary, enforced by the database rather than only by the state machine.
       // `update()` validates transitions inside its transaction, but `create()` writes whatever
       // status it is handed; both production callers are correct and nothing at the storage layer
@@ -595,6 +607,7 @@ export function freshSchema(): string[] {
       // an existing table. Same text on both paths, so the two tables are the same table.
       DIRECTION_CONSTRAINTS.map((constraint) => ` ${constraint}`).join(',') +
       `, ${DEPOSIT_CONFLICT_CONSTRAINT}` +
+      `, ${SURFACE_CONSTRAINT}` +
       ')',
     'CREATE INDEX funding_by_alias ON funding_requests (subject_alias, product_id, created_at DESC, id DESC)',
     // Partial, matching the `WHERE client_reference IS NOT NULL` predicate exactly: a refused row
@@ -608,6 +621,7 @@ export function freshSchema(): string[] {
     // migrations for what an existing database walks through to reach the same table.
     SUPPORTED_CORRIDORS_TABLE_CURRENT,
     PROVIDER_HEALTH_TABLE,
+    MELD_CUSTOMERS_TABLE,
   ];
 }
 

@@ -886,6 +886,8 @@ describe('FundingStore', () => {
           widgetUrl: 'https://meldcrypto.com/session/meld-9',
           hostedWidgetUrl: 'https://hosted.example/meld-9',
           expiresAt: 1_800_000_000_000,
+          meldOrderId: 'order-9',
+          paymentInstructions: { iban: 'DE00 0000', reference: '0151431' },
         });
 
         // Read back fresh. This is the assertion the others were missing.
@@ -894,6 +896,8 @@ describe('FundingStore', () => {
         expect(persisted?.widget_url).toBe('https://meldcrypto.com/session/meld-9');
         expect(persisted?.hosted_widget_url).toBe('https://hosted.example/meld-9');
         expect(persisted?.expires_at).toBe(1_800_000_000_000);
+        expect(persisted?.meld_order_id).toBe('order-9');
+        expect(persisted?.payment_instructions).toEqual({ iban: 'DE00 0000', reference: '0151431' });
         expect(persisted?.client_reference).toBe('key-1');
         // `updated_at` too. It is the one column the caller sees advance on every response, and it
         // was the one this test's own comment missed: the bind list could keep the previous value

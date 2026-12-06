@@ -11,6 +11,7 @@
 import type { FundingFailure } from '../contract.js';
 import type { Direction, RailName } from '../rail.js';
 import { TERMINAL_STATES, type FundingState } from './state.js';
+import type { PaymentInstructions, Surface } from './surface.js';
 
 /** One entry in a request's status timeline: a state and the instant it reached it. */
 export interface TimelineEntry {
@@ -138,6 +139,10 @@ export interface FundingRecord {
   /** When the conflict was recorded. The worker skips a report naming the conflicting address
    *  already on file (`depositIsNew`), so it is stamped once per conflicting address. */
   deposit_conflict_at?: number | undefined;
+  surface: Surface;
+  /** The one Meld order this request may have. Absent on a widget request. */
+  meld_order_id?: string | undefined;
+  payment_instructions?: PaymentInstructions | undefined;
   status_history: TimelineEntry[];
   created_at: number;
   updated_at: number;

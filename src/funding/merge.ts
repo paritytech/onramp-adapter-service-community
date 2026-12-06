@@ -15,6 +15,7 @@ import type { FundingState } from './state.js';
 import type { FundingFailure } from '../contract.js';
 import type { RailDeposit } from '../rail.js';
 import { sameAmount } from './amount.js';
+import type { PaymentInstructions } from './surface.js';
 import type { DepositConflictReason, FundingRecord } from './types.js';
 
 /**
@@ -86,6 +87,9 @@ export function mergeAdvance(
     expires_at: extra?.expiresAt ?? previous.expires_at,
     client_reference: extra?.releaseReference === true ? undefined : previous.client_reference,
     reason: extra?.reason ?? previous.reason,
+    // A request has one order: a replay names the same one, and a different id never replaces it.
+    meld_order_id: previous.meld_order_id ?? extra?.meldOrderId,
+    payment_instructions: previous.payment_instructions ?? extra?.paymentInstructions,
     ...merged,
   };
 }
@@ -241,4 +245,6 @@ export interface UpdateExtra {
        * than rejecting the whole advance.
        */
       deposit?: RailDeposit;
+      meldOrderId?: string;
+      paymentInstructions?: PaymentInstructions;
 }

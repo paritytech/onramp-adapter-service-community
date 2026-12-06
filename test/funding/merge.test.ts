@@ -271,6 +271,29 @@ describe('mergeAdvance: the deposit disclosure', () => {
   });
 });
 
+describe('mergeAdvance: the Meld order', () => {
+  const opened = () => fundingRecord({ surface: 'bank', status: 'created' });
+
+  it('attaches the order and its payment instructions', () => {
+    const next = mergeAdvance(opened(), 'session_opened', NOW, {
+      meldOrderId: 'order-1',
+      paymentInstructions: { reference: '0151431' },
+    });
+    expect(next.meld_order_id).toBe('order-1');
+    expect(next.payment_instructions).toEqual({ reference: '0151431' });
+  });
+
+  it('never replaces the order a request already has', () => {
+    const held = { ...opened(), meld_order_id: 'order-1', payment_instructions: { reference: '1' } };
+    const next = mergeAdvance(held, 'session_opened', NOW, {
+      meldOrderId: 'order-2',
+      paymentInstructions: { reference: '2' },
+    });
+    expect(next.meld_order_id).toBe('order-1');
+    expect(next.payment_instructions).toEqual({ reference: '1' });
+  });
+});
+
 describe('mergeAdvance: a Solana deposit on a sell-only code', () => {
   const SOLANA = 'So11111111111111111111111111111111111111112';
   const OTHER = 'Vote111111111111111111111111111111111111111';

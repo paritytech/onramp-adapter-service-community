@@ -331,6 +331,10 @@ const atV5 = (sql: string): string =>
     .replace(' deposit_conflict_address TEXT,', '')
     .replace(' deposit_conflict_reason TEXT,', '')
     .replace(' deposit_conflict_at BIGINT,', '')
+    // v9 -> v10: how a request is paid and its Meld order.
+    .replace(" surface TEXT NOT NULL DEFAULT 'widget',", '')
+    .replace(' meld_order_id TEXT,', '')
+    .replace(' payment_instructions JSONB,', '')
     // Every constraint from v6 onward is contiguous and last, so one cut removes all of them
     // (the v7 one included) and closes the statement.
     .replace(/, CONSTRAINT funding_direction_known .*$/, ')')
@@ -347,8 +351,11 @@ const atV5 = (sql: string): string =>
       ', country)',
     );
 
-/** `freshSchema()` rewound to v5: the v8 -> v9 `provider_health` table did not exist yet. */
-const v5Schema = (): string[] => freshSchema().filter((sql) => !sql.includes('provider_health')).map(atV5);
+/** Tables a later migration creates whole. */
+const laterTable = (sql: string): boolean => sql.includes('provider_health') || sql.includes('meld_customers');
+
+/** `freshSchema()` rewound to v5. */
+const v5Schema = (): string[] => freshSchema().filter((sql) => !laterTable(sql)).map(atV5);
 
 describe('the v5 -> v6 migration', () => {
   /** A v5 database with one buy row in it, stamped at 5. Returns the schema name. */
@@ -384,7 +391,7 @@ describe('the v5 -> v6 migration', () => {
       const applied = await query(schema, 'SELECT version FROM schema_migrations ORDER BY version');
       // Not just [5, 6]: `openIn` always walks to `SCHEMA_VERSION`, so a database stamped at 5
       // takes every later step in one boot.
-      expect(applied.map((r) => Number(r.version))).toEqual([5, 6, 7, 8, 9]);
+      expect(applied.map((r) => Number(r.version))).toEqual([5, 6, 7, 8, 9, 10]);
     } finally {
       await dropSchema(schema);
     }
@@ -507,6 +514,14 @@ describe('the per-direction term constraints', () => {
     });
   });
 
+  it('refuses a surface the vocabulary does not have', async () => {
+    await withStore(async (store) => {
+      await expect(store.create(fundingRecord({ id: 'odd', surface: 'cash' as never }))).rejects.toThrow(
+        /funding_surface_known/,
+      );
+    });
+  });
+
   it('refuses a direction the vocabulary does not have', async () => {
     // The alphabet, exactly as the status check is. `DIRECTIONS` generates both the type and this
     // constraint, so a direction added in one place cannot be written without the other.
@@ -573,7 +588,7 @@ describe('the real migration chain', () => {
       // supported_corridors is a v5 table, so a v1 database has none: filter it out before stripping
       // the later funding_requests columns, or its own ` country TEXT,` would be mangled too.
       const v1 = freshSchema()
-        .filter((sql) => !sql.includes('supported_corridors') && !sql.includes('provider_health'))
+        .filter((sql) => !sql.includes('supported_corridors') && !laterTable(sql))
         .map((sql) =>
           sql
             .replace(' country TEXT,', '')
@@ -600,6 +615,7 @@ describe('the real migration chain', () => {
       // row was never refused so it has no reason either.
       const carried = await store.byId('older');
       expect(carried?.id).toBe('older');
+      expect(carried?.surface).toBe('widget');
       expect(carried?.country).toBeUndefined();
       expect(carried?.reason).toBeUndefined();
       expect(carried?.cancelled_at).toBeUndefined();
@@ -666,7 +682,7 @@ describe('the real migration chain', () => {
       const applied = await query(schema, 'SELECT version FROM schema_migrations ORDER BY version');
       // Every step, in order, not just the last one. A chain that skipped a step and stamped the
       // end version would leave a shape this build reads against columns that do not exist.
-      expect(applied.map((r) => Number(r.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(applied.map((r) => Number(r.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     } finally {
       await dropSchema(schema);
     }
@@ -711,6 +727,7 @@ describe('applying a migration', () => {
         " direction TEXT NOT NULL DEFAULT 'buy', crypto_amount TEXT, deposit_address TEXT," +
         ' deposit_amount TEXT, deposit_currency TEXT, deposit_memo TEXT, deposit_observed_at BIGINT,' +
         ' deposit_conflict_address TEXT, deposit_conflict_reason TEXT, deposit_conflict_at BIGINT,' +
+        " surface TEXT NOT NULL DEFAULT 'widget', meld_order_id TEXT, payment_instructions JSONB," +
         ' claimed_by TEXT, claimed_until BIGINT)',
     );
     return schema;

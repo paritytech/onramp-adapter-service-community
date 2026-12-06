@@ -38,6 +38,7 @@ import {
   type Migration,
 } from './schema.js';
 import { mergeAdvance, type UpdateExtra } from './merge.js';
+import type { PaymentInstructions, Surface } from './surface.js';
 import type { DepositConflictReason, FundingRecord, TimelineEntry } from './types.js';
 
 /**
@@ -198,6 +199,9 @@ export const COLUMN_LIST = [
   'deposit_conflict_address',
   'deposit_conflict_reason',
   'deposit_conflict_at',
+  'surface',
+  'meld_order_id',
+  'payment_instructions',
   'status_history',
   'created_at',
   'updated_at',
@@ -247,8 +251,8 @@ const UPDATE_QUERY =
   '    client_reference = $9, reason = $10, updated_at = $11, ' +
   '    deposit_address = $12, deposit_amount = $13, deposit_currency = $14, deposit_memo = $15, ' +
   '    deposit_observed_at = $16, deposit_conflict_address = $17, deposit_conflict_reason = $18, ' +
-  '    deposit_conflict_at = $19 ' +
-  'WHERE id = $20 AND ($21::text IS NULL OR claimed_by = $21)';
+  '    deposit_conflict_at = $19, meld_order_id = $20, payment_instructions = $21 ' +
+  'WHERE id = $22 AND ($23::text IS NULL OR claimed_by = $23)';
 
 
 /**
@@ -731,6 +735,8 @@ export class FundingStore {
           updated.deposit_conflict_address ?? null,
           updated.deposit_conflict_reason ?? null,
           updated.deposit_conflict_at ?? null,
+          updated.meld_order_id ?? null,
+          instructionsToRow(updated.payment_instructions),
           id,
           extra?.claimedBy ?? null,
         ]);
@@ -827,6 +833,11 @@ export class FundingStore {
 
   private ended = false;
 
+  /** For the stores of other tables, which share this pool and its schema. */
+  get db(): Pick<Pool, 'query'> {
+    return this.pool;
+  }
+
   /** Run a query and map the single row it may return. */
   private async one(sql: string, params: unknown[]): Promise<FundingRecord | undefined> {
     const result = await this.pool.query<Row>(sql, params);
@@ -874,10 +885,16 @@ interface Row {
   deposit_conflict_address: string | null;
   deposit_conflict_reason: DepositConflictReason | null;
   deposit_conflict_at: number | null;
+  surface: Surface;
+  meld_order_id: string | null;
+  payment_instructions: PaymentInstructions | null;
   status_history: string;
   created_at: number;
   updated_at: number;
 }
+
+const instructionsToRow = (instructions: PaymentInstructions | undefined): string | null =>
+  instructions === undefined ? null : JSON.stringify(instructions);
 
 function rowToRecord(row: Row): FundingRecord {
   return {
@@ -904,6 +921,8 @@ function rowToRecord(row: Row): FundingRecord {
     deposit_conflict_address: row.deposit_conflict_address ?? undefined,
     deposit_conflict_reason: row.deposit_conflict_reason ?? undefined,
     deposit_conflict_at: row.deposit_conflict_at ?? undefined,
+    meld_order_id: row.meld_order_id ?? undefined,
+    payment_instructions: row.payment_instructions ?? undefined,
     status_history: JSON.parse(row.status_history) as TimelineEntry[],
   } satisfies FundingRecord;
 }
@@ -948,6 +967,9 @@ function recordToRow(r: FundingRecord): unknown[] {
     deposit_conflict_address: r.deposit_conflict_address ?? null,
     deposit_conflict_reason: r.deposit_conflict_reason ?? null,
     deposit_conflict_at: r.deposit_conflict_at ?? null,
+    surface: r.surface,
+    meld_order_id: r.meld_order_id ?? null,
+    payment_instructions: instructionsToRow(r.payment_instructions),
     status_history: JSON.stringify(r.status_history),
     created_at: r.created_at,
     updated_at: r.updated_at,
