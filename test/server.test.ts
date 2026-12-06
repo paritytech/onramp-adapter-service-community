@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { reject, transactionId, type CreateSessionResponse, type QuoteResponse } from '../src/contract.js';
 import type { FundingRecord } from '../src/funding/types.js';
@@ -2173,6 +2173,16 @@ describe('the discovery routes', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ corridors });
+  });
+
+  it('GET /supported/corridors passes integration on and refuses headless on a sell', async () => {
+    const supportedCorridors = vi.fn(async (..._args: unknown[]) => []);
+    const built = await serve(undefined, config(), { supportedCorridors });
+    const get = (query: string) => built.inject({ method: 'GET', url: `/supported/corridors?destinationCurrencyCode=DOT&${query}`, headers: DEV_HEADERS });
+
+    expect((await get('integration=headless')).statusCode).toBe(200);
+    expect(supportedCorridors).toHaveBeenCalledWith('DOT', undefined, 'headless');
+    expect((await get('integration=headless&direction=sell')).statusCode).toBe(400);
   });
 
   it('GET /supported/corridors refuses an unexpected query field (strict)', async () => {

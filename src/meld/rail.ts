@@ -27,7 +27,7 @@
 
 import type { MeldClient, MeldTransaction } from './client.js';
 import type { MeldHeadlessQuotes } from './headless/quote.js';
-import { reject } from '../contract.js';
+import { headlessUnavailable } from '../contract.js';
 import { canonicalizeDisclosedAddress } from '../address.js';
 import type { FundingRecord } from '../funding/types.js';
 import type { RailObservation, TransactionMapper } from '../funding/worker.js';
@@ -109,10 +109,7 @@ export class MeldRail implements FundingRail, MeldTransactionReader {
     }
     if (input.integration === 'headless') {
       if (this.headless === undefined) {
-        throw reject(
-          { tag: 'Other', value: { code: 'HEADLESS_UNAVAILABLE', message: 'Headless checkout is not available.' } },
-          'A headless quote was asked for while meld.headless.enabled is false.',
-        );
+        throw headlessUnavailable('A headless quote was asked for while meld.headless.enabled is false.');
       }
       return this.headless.quote(input);
     }

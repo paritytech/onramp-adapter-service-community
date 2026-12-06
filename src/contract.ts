@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { isKnownCrypto } from './meld/catalog.js';
 import { MINOR_UNIT_DECIMAL } from './money.js';
 
-import { DEFAULT_DIRECTION, DEFAULT_RAIL, DIRECTIONS, INTEGRATIONS, RAIL_NAMES } from './rail.js';
+import { DEFAULT_DIRECTION, DEFAULT_RAIL, DIRECTIONS, INTEGRATIONS, RAIL_NAMES, type Direction, type Integration, type RailName } from './rail.js';
 
 // --- failures ---------------------------------------------------------------
 
@@ -154,6 +154,10 @@ export const directionUnsupported = (detail: string) =>
     },
     detail,
   );
+
+/** A headless operation was asked for while `meld.headless.enabled` is false. */
+export const headlessUnavailable = (detail: string) =>
+  reject({ tag: 'Other', value: { code: 'HEADLESS_UNAVAILABLE', message: 'Headless checkout is not available.' } }, detail);
 
 // --- requests ---------------------------------------------------------------
 
@@ -346,6 +350,18 @@ export const redeemRequest = z
  * sends no `direction` and gets byte-identical behaviour, request and response.
  */
 const direction = z.enum(DIRECTIONS).optional();
+const integration = z.enum(INTEGRATIONS).optional();
+
+/** Headless is a buy on the meld rail. */
+function headlessScope(
+  value: { integration?: Integration | undefined; direction?: Direction | undefined; rail?: RailName | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.integration !== 'headless') return;
+  if ((value.direction ?? DEFAULT_DIRECTION) !== 'buy' || (value.rail ?? DEFAULT_RAIL) !== 'meld') {
+    ctx.addIssue({ code: 'custom', path: ['integration'], message: 'Headless is a buy on the meld rail.' });
+  }
+}
 
 /**
  * The per-direction required fields, enforced on both request schemas.
@@ -411,17 +427,12 @@ export const quoteRequest = z
     rail: z.enum(RAIL_NAMES).optional(),
     direction,
     /** Absent means `widget`. `headless` prices a buy on the Meld rail only. */
-    integration: z.enum(INTEGRATIONS).optional(),
+    integration,
   })
   .strict()
   .superRefine((value, ctx) => {
     directionalFields(value, ctx, false);
-    if (
-      value.integration === 'headless' &&
-      ((value.direction ?? DEFAULT_DIRECTION) !== 'buy' || (value.rail ?? DEFAULT_RAIL) !== 'meld')
-    ) {
-      ctx.addIssue({ code: 'custom', path: ['integration'], message: 'Headless is a buy on the meld rail.' });
-    }
+    headlessScope(value, ctx);
   });
 
 /** The body behind `POST /session`: everything needed to open one chargeable settlement surface. */
@@ -488,13 +499,13 @@ export type CreateSessionRequest = z.infer<typeof createSessionRequest>;
  * the same compatibility reason: a caller written before sell existed asks nothing new and reads
  * exactly the corridor it always read.
  */
-export const supportedQuery = z.object({ country, destinationCurrencyCode, direction }).strict();
+export const supportedQuery = z.object({ country, destinationCurrencyCode, direction, integration }).strict().superRefine(headlessScope);
 
 /** The query behind `GET /supported/countries`: the region dropdown for one delivered crypto, buy or sell. */
 export const supportedCountriesQuery = z.object({ destinationCurrencyCode, direction }).strict();
 
 /** The query behind `GET /supported/corridors`: every cached corridor for one delivered crypto, buy or sell. */
-export const supportedCorridorsQuery = z.object({ destinationCurrencyCode, direction }).strict();
+export const supportedCorridorsQuery = z.object({ destinationCurrencyCode, direction, integration }).strict().superRefine(headlessScope);
 
 /** The query behind `GET /supported/offramp/corridors`: takes none. */
 export const supportedOfframpCorridorsQuery = z.object({}).strict();

@@ -62,6 +62,15 @@ const ROUTES: Record<string, unknown> = {
     },
   ],
   'IN/INR/DOT': [],
+  'DE/EUR/DOT': [
+    {
+      partner: 'BANXA',
+      paymentMethods: [
+        { name: 'CREDIT_DEBIT_CARD', paymentType: 'CARD', limits: { currencyCode: 'EUR', min: '10', max: '5000' }, headlessSupported: true },
+        { name: 'IDEAL', paymentType: 'BANK_TRANSFER', limits: { currencyCode: 'EUR', min: '15', max: '500' }, headlessSupported: false },
+      ],
+    },
+  ],
   'MX/MXN/DOT': [
     {
       partner: 'TRANSAK',
@@ -147,6 +156,15 @@ describe('MeldDiscovery.corridor', () => {
 
     expect(methods.map(({ paymentMethodType, min, max }) => ({ paymentMethodType, min, max }))).toEqual([
       { paymentMethodType: 'CREDIT_DEBIT_CARD', min: '2', max: '3000' },
+    ]);
+  });
+
+  it('marks a provider headless only where its route says so', async () => {
+    const d = new MeldDiscovery(stubGet(), ttls(3_600_000));
+    const { methods } = await d.corridor('DE', 'EUR', 'DOT', 'buy');
+    expect(methods.map((m) => m.providers)).toEqual([
+      [{ provider: 'BANXA', min: '10', max: '5000', headless: true }],
+      [{ provider: 'BANXA', min: '15', max: '500' }],
     ]);
   });
 

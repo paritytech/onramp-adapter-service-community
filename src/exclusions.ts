@@ -1,7 +1,6 @@
 import type { SupportedCorridorRow } from './funding/store.js';
-import type { MethodProviders } from './meld/discovery.js';
-import { widestBound } from './money.js';
 import type { Direction } from './rail.js';
+import { narrowRow } from './supported/roster.js';
 
 /** A `provider_exclusions` rule, its assets resolved to Meld codes. An absent list matches anything. */
 export interface ProviderExclusion {
@@ -41,20 +40,9 @@ export const isExcluded = (rules: readonly ProviderExclusion[], offer: ProviderO
  */
 export function withoutExcluded(row: SupportedCorridorRow, rules: readonly ProviderExclusion[]): SupportedCorridorRow {
   if (rules.length === 0 || row.method_providers === undefined) return row;
-  const rosters = new Map(row.method_providers.map((entry) => [entry.paymentMethodType, entry.providers]));
-  const methods: SupportedCorridorRow['methods'] = [];
-  const method_providers: MethodProviders[] = [];
-  for (const method of row.methods) {
-    const { paymentMethodType } = method;
-    const listed = rosters.get(paymentMethodType) ?? [];
-    const [first, ...rest] = listed.filter(
-      ({ provider }) =>
-        !isExcluded(rules, { provider, direction: row.direction, code: row.destination_currency_code, paymentMethodType, country: row.country }),
-    );
-    if (first === undefined) continue;
-    const kept: [typeof first, ...typeof rest] = [first, ...rest];
-    methods.push(kept.length === listed.length ? method : { ...method, ...widestBound(kept) });
-    method_providers.push({ paymentMethodType, providers: kept });
-  }
-  return { ...row, methods, method_providers };
+  return narrowRow(
+    row,
+    ({ provider }, paymentMethodType) =>
+      !isExcluded(rules, { provider, direction: row.direction, code: row.destination_currency_code, paymentMethodType, country: row.country }),
+  );
 }

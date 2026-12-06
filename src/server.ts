@@ -334,13 +334,13 @@ export async function buildServer(
   );
   app.get<{ Querystring: Record<string, string> }>('/supported', asCaller, async (request, reply) => {
     const q = parse(supportedQuery, request.query);
-    return reply.send(await onramp.supported(q.country, q.destinationCurrencyCode, q.direction));
+    return reply.send(await onramp.supported(q.country, q.destinationCurrencyCode, q.direction, q.integration));
   });
 
   // Every supported corridor for a crypto in one payload, read from the DB the refresh fills (off Meld).
   app.get<{ Querystring: Record<string, string> }>('/supported/corridors', asCaller, async (request, reply) => {
     const q = parse(supportedCorridorsQuery, request.query);
-    return reply.send({ corridors: await onramp.supportedCorridors(q.destinationCurrencyCode, q.direction) });
+    return reply.send({ corridors: await onramp.supportedCorridors(q.destinationCurrencyCode, q.direction, q.integration) });
   });
 
   // Sell corridors merged across the configured offramp lanes: cached (all countries) and live (one).

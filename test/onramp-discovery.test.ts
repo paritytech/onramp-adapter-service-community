@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AuditEvent, AuditLog } from '../src/audit.js';
 import { Refusal, reject } from '../src/contract.js';
-import type { Config } from '../src/config.js';
+import { parseConfig, type Config } from '../src/config.js';
 import { activeCatalog } from '../src/meld/catalog.js';
 import type { HealthKey } from '../src/health/transition.js';
 import { MeldHttpError } from '../src/meld/client.js';
 import { Onramp } from '../src/onramp.js';
-import type { Corridor, CountryRow, Discovery, MethodLimit } from '../src/meld/discovery.js';
+import type { Corridor, CountryRow, Discovery, MethodLimit, ProviderLimit } from '../src/meld/discovery.js';
 import type {
   FundingRail,
   MeldTransactionReader,
@@ -17,7 +17,7 @@ import type {
   RailSessionInput,
   RailTransaction,
 } from '../src/rail.js';
-import { config, createRequest, fakeStore, sellQuoteBody, sellRequest } from './fixtures.js';
+import { config, createRequest, fakeStore, headlessConfig, sellQuoteBody, sellRequest } from './fixtures.js';
 
 /** An `insecure_dev`-shaped caller. The alias is shared per product, so `proven` is false. */
 const SUBJECT = { productId: 'app.dot', alias: 'dev:app.dot', proven: false };
@@ -243,6 +243,31 @@ describe('Onramp.supported / supportedCountries', () => {
     expect((await svc.supportedCountries('DOT')).map((r) => r.country)).toEqual(['CA']);
   });
 
+  it('serves a headless buy only the methods a configured provider serves headless', async () => {
+    const methods = [
+      method({
+        providers: [
+          { provider: 'TRANSAK', min: '5', max: '3000' },
+          { provider: 'BANXA', min: '20', max: '1000', headless: true },
+        ],
+      }),
+      method({ paymentMethodType: 'ACH', category: 'bank' }),
+    ];
+    const svc = build(fakeDiscovery({ methods }), parseConfig(headlessConfig()));
+
+    expect((await svc.supported('US', 'DOT', 'buy', 'headless')).methods).toEqual([
+      { paymentMethodType: 'CREDIT_DEBIT_CARD', category: 'card', min: '20', max: '1000', currency: 'USD', availability: 'available' },
+    ]);
+    expect((await svc.supported('US', 'DOT')).methods.map((m) => m.min)).toEqual(['5', '5']);
+  });
+
+  it('refuses a headless catalog while headless is off', async () => {
+    const svc = build(fakeDiscovery());
+    const refused = { tag: 'Other', code: 'HEADLESS_UNAVAILABLE' };
+    expect(await refusalOf(() => svc.supported('US', 'DOT', 'buy', 'headless'))).toEqual(refused);
+    expect(await refusalOf(() => svc.supportedCorridors('DOT', 'buy', 'headless'))).toEqual(refused);
+  });
+
   it('refuses an unknown crypto before probing', async () => {
     const svc = build(fakeDiscovery());
     expect((await refusalOf(() => svc.supported('US', 'NOPE'))).tag).toBe('WrongAssetOrChain');
@@ -291,6 +316,26 @@ describe('Onramp.supportedCorridors', () => {
     expect(await svc.supportedCorridors('DOT')).toEqual([
       { country: 'BR', name: 'Brazil', fiat: 'BRL', methods: [{ ...pix, ...available }] },
     ]);
+  });
+
+  it('serves a headless buy only the corridors with a headless method', async () => {
+    const store = fakeStore();
+    const stored = (country: string, name: string, provider: ProviderLimit) =>
+      store.upsertCorridor({
+        destination_currency_code: 'DOT',
+        direction: 'buy',
+        country,
+        name,
+        fiat: 'BRL',
+        methods: [pix],
+        method_providers: [{ paymentMethodType: 'PIX', providers: [provider] }],
+      });
+    await stored('BR', 'Brazil', { provider: 'BANXA', min: '10', max: '5000', headless: true });
+    await stored('AR', 'Argentina', { provider: 'BANXA', min: '10', max: '5000' });
+    const svc = new Onramp(parseConfig(headlessConfig()), { meld: new FakeMeld() }, new FakeAudit(), store, new FakeMeld(), () => NOW, () => 'funding-1', undefined);
+
+    expect((await svc.supportedCorridors('DOT', 'buy', 'headless')).map((c) => c.country)).toEqual(['BR']);
+    expect((await svc.supportedCorridors('DOT')).map((c) => c.country).sort()).toEqual(['AR', 'BR']);
   });
 
   it('leaves out the providers provider_exclusions names', async () => {

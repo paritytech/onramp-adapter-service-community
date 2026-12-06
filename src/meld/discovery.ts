@@ -85,6 +85,7 @@ const routeMethod = z
     /** Broad bucket: `CARD` | `BANK_TRANSFER` | `MOBILE_WALLET` | `EXCHANGE` | ... */
     paymentType: z.string().nullish(),
     limits: routeLimits.nullish(),
+    headlessSupported: z.boolean().nullish(),
   })
   .loose();
 
@@ -120,6 +121,8 @@ export type MethodCategory = (typeof METHOD_CATEGORIES)[number];
 /** One provider's bound for a method, in the method's `currency`. */
 export interface ProviderLimit extends Bound {
   provider: string;
+  /** Set when the provider serves the method without its widget. */
+  headless?: true;
 }
 
 /** One payment method available for a corridor, with the bound a buyer must satisfy. */
@@ -368,7 +371,7 @@ export class MeldDiscovery implements Discovery {
         // seller actually commits (that is crypto); see `Onramp.limitFor` for what that means for
         // the gate built on top of this.
         if (currency.toUpperCase() !== fiat.toUpperCase()) continue;
-        const limit: ProviderLimit = { provider: entry.partner, min, max };
+        const limit: ProviderLimit = { provider: entry.partner, min, max, ...(m.headlessSupported === true ? { headless: true } : {}) };
         const existing = byMethod.get(m.name);
         if (existing === undefined) {
           byMethod.set(m.name, { paymentMethodType: m.name, category: categoryOf(m.paymentType), currency, providers: [limit] });

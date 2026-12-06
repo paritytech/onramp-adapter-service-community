@@ -42,6 +42,14 @@ country's default fiat is resolved differently for a sell too, because Meld has 
 endpoint for `CRYPTO_OFFRAMP` (it answers `404` for every country); the substitute is documented at
 "Off-ramp corridor discovery" below.
 
+`GET /supported` and `GET /supported/corridors` also take an optional `integration` (`"widget"` |
+`"headless"`), absent means `"widget"`. `headless` is a buy only. It keeps a method only when a
+provider in `meld.headless.providers` serves it without a widget (`headlessSupported` in Meld's
+route), and the `min`/`max` are those providers' own. `GET /supported/corridors` then leaves out a
+corridor with no such method. A row the refresh wrote before this flag was stored has no headless
+method until the next routes pass. While `meld.headless.enabled` is `false` it is refused with
+`HEADLESS_UNAVAILABLE`.
+
 ### Provider availability
 
 Meld lists a provider once it is enabled on the account, whether or not it can price a request.

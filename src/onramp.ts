@@ -19,6 +19,7 @@ import type { Subject } from './auth.js';
 import { originAllowed, type Config } from './config.js';
 import {
   Refusal,
+  headlessUnavailable,
   reject,
   type CreateSessionRequest,
   type CreateSessionResponse,
@@ -33,12 +34,14 @@ import type { FundingStore, StoredMethod, SupportedCorridorRow } from './funding
 import type {
   Direction,
   FundingRail,
+  Integration,
   MeldTransactionReader,
   RailName,
   RailQuote,
   RailRegistry,
 } from './rail.js';
 import { DEFAULT_DIRECTION, DEFAULT_RAIL } from './rail.js';
+import { narrowCorridor, narrowRow, servesHeadless, type KeepProvider } from './supported/roster.js';
 import { resolveForDirection } from './meld/catalog.js';
 import {
   mergeMethods,
@@ -205,9 +208,10 @@ export class Onramp {
   /** The methods + fiat min/max a corridor offers, for the buyer's (or seller's) amount screen.
    *  Refuses an unknown crypto as `WrongAssetOrChain` before any probe. `direction` is absent
    *  means `buy`, exactly as `/quote` and `/session`; see `this.direction`. */
-  async supported(country: string, code: string, direction?: Direction): Promise<SupportedDto> {
+  async supported(country: string, code: string, direction?: Direction, integration?: Integration): Promise<SupportedDto> {
     const dir = this.direction(direction);
     resolveForDirection(code, dir);
+    const keep = this.headlessOnly(integration);
     if (this.discovery === undefined) {
       throw reject(
         { tag: 'Other', value: { code: 'DISCOVERY_UNAVAILABLE', message: 'Capability discovery is not configured.' } },
@@ -216,16 +220,18 @@ export class Onramp {
       );
     }
     // Fiat is resolved from the country's default corridor, so the caller picks only a country.
-    const corridor = await this.discovery.corridorForCountry(country, code, dir);
+    const found = await this.discovery.corridorForCountry(country, code, dir);
+    const corridor = keep === undefined ? found : narrowCorridor(found, keep);
     return { country: corridor.country, fiat: corridor.fiat, crypto: corridor.crypto, methods: liveMethods(await this.health(), corridor, dir) };
   }
 
   // Cached supported corridors for a (crypto, direction), read from the DB off Meld; only rows
   // fresh within the last few passes. `direction` absent means `buy`, as everywhere else on this
   // surface.
-  async supportedCorridors(code: string, direction?: Direction): Promise<SupportedCorridorDto[]> {
+  async supportedCorridors(code: string, direction?: Direction, integration?: Integration): Promise<SupportedCorridorDto[]> {
     const dir = this.direction(direction);
     resolveForDirection(code, dir);
+    const keep = this.headlessOnly(integration);
     // The rows are written by the routes pass, so that is the cadence staleness is measured in;
     // sell jobs run it on their own, slower, interval.
     const window = (dir === 'sell' ? this.cfg.supported.sell_routes_interval_ms : this.cfg.supported.routes_interval_ms) * STALE_PASSES;
@@ -240,7 +246,13 @@ export class Onramp {
       rows = all.filter((r) => r.updated_at >= newest - window);
     }
     const view = await this.health();
-    return rows.map((r) => ({ country: r.country, name: r.name, fiat: r.fiat, methods: this.storedMethods(view, r) }));
+    const corridors = rows.map((r) => ({
+      country: r.country,
+      name: r.name,
+      fiat: r.fiat,
+      methods: this.storedMethods(view, keep === undefined ? r : narrowRow(r, keep)),
+    }));
+    return keep === undefined ? corridors : corridors.filter((c) => c.methods.length > 0);
   }
 
   /** The countries this deployment can deliver a crypto to (or take it from, on a sell), for the
@@ -332,6 +344,15 @@ export class Onramp {
     if (missing.length > 0) {
       this.suspect(missing.map((p) => ({ provider: p.provider, direction: priced.direction, category: method.category, scope: priced.countryCode })));
     }
+  }
+
+  /** The provider test of a headless catalog; none for the widget. Refuses headless while it is off. */
+  private headlessOnly(integration: Integration | undefined): KeepProvider | undefined {
+    if (integration !== 'headless') return undefined;
+    if (!this.cfg.meld.headless.enabled) {
+      throw headlessUnavailable('A headless catalog was asked for while meld.headless.enabled is false.');
+    }
+    return servesHeadless(this.cfg.meld.headless.providers);
   }
 
   /** A stored row's methods as a client sees them, without the configured exclusions. */
