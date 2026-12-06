@@ -46,6 +46,11 @@ export class MeldHttpError extends Error {
   }
 }
 
+export type MeldMethod = 'GET' | 'POST' | 'PATCH';
+
+/** A call at one fixed `Meld-Version`. */
+export type MeldSend = (method: MeldMethod, path: string, payload?: unknown) => Promise<unknown>;
+
 export interface MeldCall {
   /** Sent as `Meld-Version`; Meld pins behaviour to it per call. */
   version: string;
@@ -61,7 +66,11 @@ export class MeldTransport {
     private readonly timeoutMs: number,
   ) {}
 
-  async send(method: 'GET' | 'POST', path: string, call: MeldCall): Promise<unknown> {
+  at(version: string): MeldSend {
+    return (method, path, payload) => this.send(method, path, { version, payload });
+  }
+
+  async send(method: MeldMethod, path: string, call: MeldCall): Promise<unknown> {
     const { payload, authed = true } = call;
     let response: Response;
     try {
