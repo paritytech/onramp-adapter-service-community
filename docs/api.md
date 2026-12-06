@@ -702,6 +702,63 @@ says which. The `url` is for one buyer. Do not log or store it.
 A provider outside `meld.headless.providers` is `400 Other{ PROVIDER_UNAVAILABLE }`. A key with no
 Meld customer yet is `400 Other{ CUSTOMER_REQUIRED }`: call `POST /customer` first.
 
+## `POST /order`
+
+Present only while `meld.headless.enabled` is `true`. It needs an authenticated caller and the
+customer token, as `/readiness` does. It places one headless buy order for one quote option whose
+readiness is `ready`.
+
+```json
+{
+  "idempotencyKey": "9b2f6c1e-7a40-4c1d-9c55-0d6f5f1f7a10",
+  "provider": "BANXA",
+  "country": "DE",
+  "fiat": "EUR",
+  "sourceAmount": "50",
+  "destinationCurrencyCode": "DOT",
+  "paymentMethodType": "SEPA",
+  "walletAddress": "15oF4uVJwmo4TdGW7VfQxNLavjCXviqxT9S1MgbjMNHr6Sp5"
+}
+```
+
+The answer names the funding request and one way to pay:
+
+```json
+{ "fundingRequestId": "...", "surface": "card", "checkout": { "...": "Meld's order, for its SDK" } }
+{ "fundingRequestId": "...", "surface": "bank", "instructions": { "iban": "..." }, "expiresAt": 1800000000000 }
+```
+
+`checkout` holds a short-lived payment credential. Give it to Meld's SDK and nothing else: do not
+log or store it. This service does not store it either. `instructions` is the provider's account,
+stored with the funding request until `expiresAt`.
+
+The funding request id is the order's reference and idempotency key at Meld, so one
+`idempotencyKey` gives at most one order. The order is stored before it is answered.
+
+| Meld's answer | Funding request | Answer |
+| --- | --- | --- |
+| An order | `session_opened` | `200` |
+| A refusal | `refused`, key released | The refusal. Free: nothing was charged. |
+| Timeout, `425`, `5xx`, an unknown answer | stays `created` | `503 ProviderTimeout`. Repeat with the **same** key. |
+
+Repeat a call with the same key and the same body:
+
+| Funding request | Answer |
+| --- | --- |
+| `created` | The order call is sent again under the same reference. |
+| `session_opened`, bank | The stored `instructions`. After `expiresAt`: `409 REQUEST_SURFACE_EXPIRED`. |
+| `session_opened`, card | A new `checkout` for the same order. If Meld gives none: `409 REQUEST_SURFACE_EXPIRED`. |
+| `transaction_seen` | `409 REQUEST_SURFACE_EXPIRED`. Poll `GET /funding/:id`. |
+| Final | The same answers as `POST /session` gives for a final request. |
+
+The same key with another body, or a key first used by `POST /session`, is
+`409 IDEMPOTENCY_KEY_REUSED`. Never use a new key for a request that got `503` or
+`REQUEST_SURFACE_EXPIRED`: a payment can still arrive for the first one.
+
+A buyer who still has an open readiness step gets `400 Other{ CUSTOMER_NOT_READY }`: read
+`GET /readiness` again. A method that is not a card or a bank transfer is
+`400 Other{ PAYMENT_METHOD_UNSUPPORTED }`.
+
 ## `POST /funding/:id/cancel`
 
 **Cancelling withdraws the payment surface without concluding the request.** `cancelled_at` is a
@@ -874,6 +931,7 @@ deliberate exception: a `BelowMinimum` / `AboveMaximum` refusal carries the effe
 | 400 | `Other{ CUSTOMER_REJECTED }` | Meld did not accept a customer, terms or verification request. The cause is not carried, because Meld's text can repeat the buyer's data. |
 | 400 | `Other{ CLIENT_ADDRESS_UNKNOWN }` | `POST /readiness/terms` could not see the buyer's public address, which a receipt needs. |
 | 400 | `Other{ CUSTOMER_REQUIRED }` | The customer key has no Meld customer yet. Call `POST /customer`. |
+| 400 | `Other{ CUSTOMER_NOT_READY }` | `POST /order` was refused because a readiness step is open. Read `GET /readiness` again. Free: the key is released. |
 | 401 | `Other{ CUSTOMER_UNAUTHORIZED }` | The customer key handshake failed, or the customer token is not valid for this caller. Run the handshake again. |
 | 400 | `RouteWithdrawn` | The operator has disabled session creation. |
 | 400 | `Other{ UNKNOWN_RAIL }` | A rail this build knows but this deployment has not wired. |
@@ -882,7 +940,7 @@ deliberate exception: a `BelowMinimum` / `AboveMaximum` refusal carries the effe
 | 400 | `Other{ PROVIDER_REJECTED }` | Meld understood the request and declined it, for a reason not enumerated above. Not retryable. |
 | 400 | `Other{ DIRECTION_UNSUPPORTED }` | The named rail does not serve that direction. `chainflip` refuses `direction: "sell"` permanently, having no fiat leg to pay a seller from; `meld` serves both. Not retryable; the remedy is a different rail or a different direction, never the same request again. |
 | 400 | `Other{ RAIL_REFUSED }` | The Chainflip rail refuses **session creation**: it swaps on-chain assets and has no fiat leg. Not retryable. (Its quote leg answers `422 NoQuotesAvailable`.) |
-| 409 | `Other{ REQUEST_IN_FLIGHT }` | Another request is already opening a session under this idempotency key. Well-formed; retry shortly. |
+| 409 | `Other{ REQUEST_IN_FLIGHT }` | Another request is already opening a session, or storing an order, under this idempotency key. Well-formed; retry shortly. |
 | 404 | `Other{ NOT_FOUND }` | No such route, or no such funding request *for this caller*. |
 | 422 | `NoQuotesAvailable` | Meld served the corridor but had no offers, no provider priced the quote, or the rail cannot quote at all. |
 | 429 | `Other{ RATE_LIMITED }` | Past the ceiling for this person, or for this address when no person is proven. `retry-after` says when. |

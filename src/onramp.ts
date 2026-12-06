@@ -28,7 +28,7 @@ import {
   type TransactionResponse,
 } from './contract.js';
 import { newFundingRecord } from './funding/record.js';
-import { keyReused, refuseIfOver, sameRequest, surfaceExpired } from './funding/replay.js';
+import { inFlight, keyReused, refuseIfOver, sameRequest, surfaceExpired } from './funding/replay.js';
 import { TERMINAL_STATES } from './funding/state.js';
 import type { FundingRecord } from './funding/types.js';
 import type { FundingStore, StoredMethod, SupportedCorridorRow } from './funding/store.js';
@@ -593,18 +593,7 @@ export class Onramp {
       // would return 201 with both fields empty and audit a `session.created` for a session that
       // does not exist. The caller is told to come back instead.
       if (already.status === 'created') {
-        throw reject(
-          {
-            tag: 'Other',
-            value: {
-              code: 'REQUEST_IN_FLIGHT',
-              message: 'That request is still being opened. Retry shortly.',
-              fundingRequestId: already.id,
-            },
-          },
-          `idempotency key ${request.idempotencyKey} is held by an in-flight reservation`,
-          409,
-        );
+        throw inFlight(already, request.idempotencyKey);
       }
       // Is this request already over? Answered first, and before any comparison of terms (see
       // `refuseIfOver`). A conclusion outranks a term that drifted.

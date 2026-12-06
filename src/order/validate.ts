@@ -3,7 +3,7 @@ import type { Config } from '../config.js';
 import { providerUnavailable, reject, Refusal } from '../contract.js';
 import { isExcluded, type ProviderOffer } from '../exclusions.js';
 import type { HealthView } from '../health/view.js';
-import type { Corridor, Discovery, MethodLimit } from '../meld/discovery.js';
+import type { Corridor, Discovery, MethodCategory, MethodLimit } from '../meld/discovery.js';
 import { toMinorUnits } from '../money.js';
 import type { Direction } from '../rail.js';
 
@@ -12,6 +12,9 @@ export interface BuyOffer extends ProviderOffer {
   currency: string;
   sourceAmount: string;
 }
+
+export const methodUnsupported = (detail: string) =>
+  reject({ tag: 'Other', value: { code: 'PAYMENT_METHOD_UNSUPPORTED', message: 'That payment method is not available for this region.' } }, detail);
 
 export class OrderValidator {
   constructor(
@@ -39,6 +42,12 @@ export class OrderValidator {
     if (amount > toMinorUnits(limit.max)) {
       throw reject({ tag: 'AboveMaximum', value: { amount: limit.max, currency } }, `${sourceAmount} is above the ${limit.max} maximum.`);
     }
+  }
+
+  /** The category of the offer's method in the live corridor, or nothing when the catalog cannot be read. */
+  async category(offer: BuyOffer): Promise<MethodCategory | undefined> {
+    if (this.discovery === undefined) return undefined;
+    return (await this.corridorMethod(this.discovery, offer.code, offer.currency, offer.country, offer.paymentMethodType, 'buy'))?.category;
   }
 
   /**
@@ -86,13 +95,7 @@ export class OrderValidator {
     }
     const offered = corridor.methods.find((m) => m.paymentMethodType === method);
     if (offered === undefined) {
-      throw reject(
-        {
-          tag: 'Other',
-          value: { code: 'PAYMENT_METHOD_UNSUPPORTED', message: 'That payment method is not available for this region.' },
-        },
-        `Method ${method} not offered for ${direction} ${country}/${currency}/${code}.`,
-      );
+      throw methodUnsupported(`Method ${method} not offered for ${direction} ${country}/${currency}/${code}.`);
     }
     return offered;
   }

@@ -262,7 +262,7 @@ const cryptoAmount = z
  * It must be unique per intent and survive a page reload, because a key regenerated on each load
  * correlates nothing. It is not the reference the rail is given; see `RailSessionInput`.
  */
-const idempotencyKey = z.string().min(8).max(200);
+export const idempotencyKey = z.string().min(8).max(200);
 
 /**
  * The transaction id from `/transaction/:id`, the only caller-supplied value reaching a URL.

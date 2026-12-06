@@ -35,7 +35,10 @@ export interface AuditEvent {
      * someone will ask you to reconstruct, and refusing silently leaves nothing to reconstruct it
      * from. `reason` carries which of the two it was.
      */
-    | 'session.cancel_refused';
+    | 'session.cancel_refused'
+    | 'order.created'
+    | 'order.refused'
+    | 'order.orphaned';
   alias: string;
   productId: string;
   requestId: string;

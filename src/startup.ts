@@ -21,13 +21,17 @@ import { FundingStore } from './funding/store.js';
 import { startWorker, type RailObservation } from './funding/worker.js';
 import { startSupportedRefresh, type RefreshJob } from './supported/refresh.js';
 import { pinnedQuote, startProviderProbes } from './health/probe.js';
+import { healthReader } from './health/view.js';
 import { MeldClient, MeldHttpError } from './meld/client.js';
 import { ASSET_IDS, ASSETS, AssetCatalog, installCatalog, type AssetId } from './meld/catalog.js';
-import { MeldDiscovery } from './meld/discovery.js';
+import { MeldDiscovery, type Discovery } from './meld/discovery.js';
 import { MeldChecklist } from './meld/headless/checklist.js';
 import { MeldCustomers } from './meld/headless/customers.js';
+import { MeldHeadlessOrders } from './meld/headless/order.js';
 import { MeldHeadlessQuotes } from './meld/headless/quote.js';
 import { Onramp } from './onramp.js';
+import { OrderService } from './order/place.js';
+import { OrderValidator } from './order/validate.js';
 import { MeldRail } from './meld/rail.js';
 import { MeldTransport, type MeldSend } from './meld/transport.js';
 import { DIRECTIONS, type RailName, type RailRegistry } from './rail.js';
@@ -183,7 +187,7 @@ export async function start(
   // one dangling CloudSQL connection per attempt, which a crash-loop multiplies. One guard covers
   // both, so there is no second cleanup path to keep in step with this one.
   try {
-    const headlessServices = await buildHeadless(cfg, headless, funding.db);
+    const headlessServices = await buildHeadless(cfg, headless, funding, discovery);
     app = await buildServer(
       cfg,
       (audit) =>
@@ -520,11 +524,22 @@ export async function verifyAssetCodes(
 const JWT_KEY_MIN_BYTES = 32;
 
 /** The services behind the headless routes, or nothing while headless is off. */
-async function buildHeadless(cfg: Config, send: MeldSend | undefined, db: FundingStore['db']): Promise<HeadlessServices | undefined> {
+async function buildHeadless(
+  cfg: Config,
+  send: MeldSend | undefined,
+  funding: FundingStore,
+  discovery: Discovery | undefined,
+): Promise<HeadlessServices | undefined> {
   if (send === undefined || cfg.customer === undefined) return undefined;
   const key = await resolveSecret(cfg.customer.token_key, { minBytes: JWT_KEY_MIN_BYTES, name: 'customer.token_key' });
-  const customers = new CustomerService(new CustomerStore(db), new MeldCustomers(send), new MeldChecklist(send), cfg.meld.headless.providers);
-  return { auth: CustomerAuth.from(key, cfg.customer), customers };
+  const customers = new CustomerService(new CustomerStore(funding.db), new MeldCustomers(send), new MeldChecklist(send), cfg.meld.headless.providers);
+  const checks = new OrderValidator(cfg, discovery, healthReader(cfg.health, funding, Date.now));
+  const meld = new MeldHeadlessOrders(send);
+  return {
+    auth: CustomerAuth.from(key, cfg.customer),
+    customers,
+    orders: (audit) => new OrderService({ cfg, checks, customers, funding, meld, audit }),
+  };
 }
 
 /**

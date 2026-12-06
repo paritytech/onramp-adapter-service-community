@@ -53,11 +53,10 @@ describe('a failed headless order', () => {
   };
 
   it.each([
-    [400, 'EXTERNAL_ORDER_ID_NOT_UNIQUE'],
-    [409, 'IDEMPOTENCY_KEY_CONFLICT'],
     [425, undefined],
+    [503, undefined],
     [403, 'SOME_NEW_CODE'],
-  ])('keeps the outcome unknown on %i %s: an order can exist', (status, code) => {
+  ])('keeps the outcome open on %i %s: the same call can be sent again', (status, code) => {
     expect(failureOf(status, code)).toBe('ProviderTimeout');
   });
 
@@ -65,8 +64,10 @@ describe('a failed headless order', () => {
     [403, 'KYC_NOT_COMPLETED', 'CUSTOMER_NOT_READY'],
     [422, 'CUSTOMER_NOT_PAYMENT_READY', 'CUSTOMER_NOT_READY'],
     [422, 'HEADLESS_PROVIDER_REJECTED', 'PROVIDER_REJECTED'],
+    [400, 'EXTERNAL_ORDER_ID_NOT_UNIQUE', 'PROVIDER_REJECTED'],
+    [409, 'IDEMPOTENCY_KEY_CONFLICT', 'PROVIDER_REJECTED'],
     [400, 'INVALID_AMOUNT', 'AMOUNT_REJECTED'],
-  ])('refuses %i %s as %s: nothing is reserved', (status, code, expected) => {
+  ])('refuses %i %s as %s: no retry gives the buyer an order', (status, code, expected) => {
     expect(failureOf(status, code)).toBe(expected);
   });
 });

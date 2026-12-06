@@ -1,6 +1,7 @@
 import type { Subject } from '../auth.js';
 import type { FundingFailure } from '../contract.js';
 import type { Direction, RailName } from '../rail.js';
+import type { Surface } from './surface.js';
 import type { FundingRecord } from './types.js';
 
 /**
@@ -35,6 +36,8 @@ export function newFundingRecord(terms: {
   serviceProvider: string | undefined;
   clientReference: string | undefined;
   rail: RailName;
+  /** Absent for the provider's widget. */
+  surface?: Surface;
   status: Extract<FundingRecord['status'], 'created' | 'refused'>;
   /** Set on a refusal, absent on `created`: there is nothing yet to explain. */
   reason?: FundingFailure['tag'];
@@ -69,7 +72,7 @@ export function newFundingRecord(terms: {
     deposit_currency: undefined,
     deposit_memo: undefined,
     deposit_observed_at: undefined,
-    surface: 'widget',
+    surface: terms.surface ?? 'widget',
     status: terms.status,
     reason: terms.reason,
     status_history: [{ status: terms.status, at: terms.now }],

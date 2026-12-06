@@ -24,7 +24,23 @@ export const sameRequest = (already: FundingRecord, candidate: FundingRecord): b
   already.payment_method_type === candidate.payment_method_type &&
   already.country === candidate.country &&
   already.service_provider === candidate.service_provider &&
-  already.rail === candidate.rail;
+  already.rail === candidate.rail &&
+  already.surface === candidate.surface;
+
+/** The reservation is held by a call that has not finished. */
+export const inFlight = (already: FundingRecord, key: string): Refusal =>
+  reject(
+    {
+      tag: 'Other',
+      value: {
+        code: 'REQUEST_IN_FLIGHT',
+        message: 'That request is still being opened. Retry shortly.',
+        fundingRequestId: already.id,
+      },
+    },
+    `idempotency key ${key} is held by an in-flight reservation`,
+    409,
+  );
 
 export const keyReused = (already: FundingRecord, key: string): Refusal =>
   reject(

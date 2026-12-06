@@ -422,6 +422,8 @@ describe('headless customer routes', () => {
     acceptTerms: vi.fn(async (_hash: string, _provider: string, _codes: readonly string[], _ip?: string) => undefined),
     startKyc: vi.fn(async (_hash: string, _provider: string) => KYC_PAGE),
   });
+  const ORDER = { idempotencyKey: 'idem-0000-0001', walletAddress: '15oF4uVJwmo4TdGW7VfQxNLavjCXviqxT9S1MgbjMNHr6Sp5', ...OPTION };
+  const CARD_ORDER = { fundingRequestId: 'funding-1', surface: 'card' as const, checkout: { sdkSessionToken: 'secret-card-token' } };
 
   const send = (server: FastifyInstance, method: 'GET' | 'POST', url: string, payload?: object, extra: Record<string, string> = headers) =>
     server.inject({ method, url, headers: extra, ...(payload === undefined ? {} : { payload }) });
@@ -434,11 +436,12 @@ describe('headless customer routes', () => {
 
   /** A server with headless on, and the headers of a caller holding a customer token. */
   const boot = async (customers = fakeCustomers(), sink?: { write: (line: string) => void }, cfg = config()) => {
+    const place = vi.fn(async (_caller: object, _request: object) => CARD_ORDER);
     const auth = new CustomerAuth({ challengeKey: TOKEN_KEY, tokenKey: { secret: TOKEN_KEY }, challengeTtlMs: 60_000, tokenTtlSeconds: 900 });
-    const server = await buildServer(cfg, stubOnramp, undefined, sink, { auth, customers });
+    const server = await buildServer(cfg, stubOnramp, undefined, sink, { auth, customers, orders: () => ({ place }) });
     app = server;
     const { token } = (await send(server, 'POST', '/customer/token', await proofFor(server))).json<{ token: string }>();
-    return { server, customers, asCustomer: { ...headers, 'x-customer-token': token } };
+    return { server, customers, place, asCustomer: { ...headers, 'x-customer-token': token } };
   };
 
   const hash = customerKeyHash(PRODUCT, key.publicKey);
@@ -467,14 +470,15 @@ describe('headless customer routes', () => {
     ['GET', readinessUrl, undefined],
     ['POST', '/readiness/terms', { provider: 'BANXA', codes: ['TERMS_OF_SERVICE'] }],
     ['POST', '/readiness/kyc', { provider: 'BANXA' }],
+    ['POST', '/order', ORDER],
   ] as const)('%s %s needs the caller and a customer token of that caller', async (method, url, payload) => {
-    const { server, customers, asCustomer } = await boot();
+    const { server, customers, place, asCustomer } = await boot();
     const codeOf = async (extra: Record<string, string>) =>
       (await send(server, method, url, payload, extra)).json<{ error: { value: { code: string } } }>().error.value.code;
 
     expect(await codeOf(headers)).toBe('CUSTOMER_UNAUTHORIZED');
     expect(await codeOf({ 'x-customer-token': asCustomer['x-customer-token'] })).toBe('UNAUTHORIZED');
-    for (const call of Object.values(customers)) expect(call).not.toHaveBeenCalled();
+    for (const call of [...Object.values(customers), place]) expect(call).not.toHaveBeenCalled();
   });
 
   it('act for the customer the token names', async () => {
@@ -496,7 +500,19 @@ describe('headless customer routes', () => {
     expect(customers.startKyc).toHaveBeenCalledWith(hash, 'BANXA');
   });
 
-  it('keep identity data, tokens and the verification page out of the log', async () => {
+  it('place an order for the caller and the customer of the token', async () => {
+    const { server, place, asCustomer } = await boot();
+
+    const placed = await send(server, 'POST', '/order', ORDER, asCustomer);
+    expect(placed.json()).toEqual(CARD_ORDER);
+    expect(place).toHaveBeenCalledWith(
+      { subject: expect.objectContaining({ productId: PRODUCT }), customerKeyHash: hash, requestId: expect.any(String), clientIpAddress: undefined },
+      ORDER,
+    );
+    expect((await send(server, 'POST', '/order', { ...ORDER, redirectUrl: 'https://app.example' }, asCustomer)).statusCode).toBe(400);
+  });
+
+  it('keep identity data, tokens, the verification page and the card order out of the log', async () => {
     const lines: string[] = [];
     const loud = config({ server: { port: 8080, host: '127.0.0.1', log_level: 'info' } });
     const { server, asCustomer } = await boot(fakeCustomers(), { write: (line) => lines.push(line) }, loud);
@@ -504,9 +520,10 @@ describe('headless customer routes', () => {
     await send(server, 'POST', '/customer', PROFILE, asCustomer);
     expect((await send(server, 'POST', '/customer', { ...PROFILE, email: 'ada@@example.test', phone: '+4912345' }, asCustomer)).statusCode).toBe(400);
     await send(server, 'POST', '/readiness/kyc', { provider: 'BANXA' }, asCustomer);
+    await send(server, 'POST', '/order', ORDER, asCustomer);
 
     const log = lines.join('');
     expect(lines.length).toBeGreaterThan(0);
-    for (const secret of ['Ada', 'example.test', '+4912345', 'secret-page', asCustomer['x-customer-token'], hash]) expect(log).not.toContain(secret);
+    for (const secret of ['Ada', 'example.test', '+4912345', 'secret-page', 'secret-card-token', asCustomer['x-customer-token'], hash]) expect(log).not.toContain(secret);
   });
 });

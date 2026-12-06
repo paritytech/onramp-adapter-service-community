@@ -149,7 +149,7 @@ export function meld400(error: MeldHttpError): Refusal {
   return providerRejected(error.message);
 }
 
-const providerRejected = (detail: string): Refusal =>
+export const providerRejected = (detail: string): Refusal =>
   reject({ tag: 'Other', value: { code: 'PROVIDER_REJECTED', message: 'The provider declined this request.' } }, detail);
 
 const UNPRICED_QUOTE_CODES = new Set(['NO_VALID_QUOTES', 'TRANSACTION_FAILED_GETTING_CRYPTO_QUOTE_FROM_PROVIDER']);
@@ -207,17 +207,19 @@ export function railRefusal(cause: unknown): Refusal {
 /** Meld refuses the order before a provider reserves anything: the buyer has a checklist step open. */
 const ORDER_NOT_READY = new Set(['KYC_NOT_COMPLETED', 'VERIFICATION_REQUIRED', 'LEGAL_ACCEPTANCE_REQUIRED', 'CUSTOMER_NOT_PAYMENT_READY']);
 
+/** No retry gives an order under this reference: the provider refused it, or one exists that Meld does not return. */
+const ORDER_UNREACHABLE = new Set(['EXTERNAL_ORDER_ID_NOT_UNIQUE', 'IDEMPOTENCY_KEY_CONFLICT', 'HEADLESS_PROVIDER_REJECTED']);
+
 /**
  * The refusal for a failed headless order call.
  *
  * A status other than `400` is definitive only with one of Meld's own codes, which no proxy in
- * front of Meld sends. `EXTERNAL_ORDER_ID_NOT_UNIQUE` is not a refusal: an order holds the
- * reference, so the outcome stays unknown, as it does for `409` and `425`.
+ * front of Meld sends. Anything else, `425` included, leaves the outcome open: the same call can
+ * be sent again under the same key.
  */
 export function orderRefusal(cause: unknown): Refusal {
   if (cause instanceof MeldHttpError && cause.code !== undefined) {
-    if (cause.code === 'EXTERNAL_ORDER_ID_NOT_UNIQUE') return upstreamUnavailable(`Meld: ${cause.code}`);
-    if (cause.code === 'HEADLESS_PROVIDER_REJECTED') return providerRejected(operatorDetail(cause));
+    if (ORDER_UNREACHABLE.has(cause.code)) return providerRejected(`Meld: ${cause.code}`);
     if (ORDER_NOT_READY.has(cause.code)) {
       return reject(
         { tag: 'Other', value: { code: 'CUSTOMER_NOT_READY', message: 'The provider needs more from the buyer first.' } },

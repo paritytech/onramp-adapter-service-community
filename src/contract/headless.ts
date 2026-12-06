@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { meldCode } from '../config/primitives.js';
-import { country, destinationCurrencyCode, fiat, paymentMethodType, Refusal, sourceAmount } from '../contract.js';
+import { country, destinationCurrencyCode, fiat, idempotencyKey, paymentMethodType, Refusal, sourceAmount } from '../contract.js';
+import type { PaymentInstructions } from '../funding/surface.js';
 
 const base64Url = (bytes: number) => {
   const length = Math.ceil((bytes * 4) / 3);
@@ -42,6 +43,27 @@ export const termsRequest = z
 
 /** The body behind `POST /readiness/kyc`. */
 export const kycRequest = z.object({ provider: meldCode }).strict();
+
+/** The body behind `POST /order`: one quote option, bought for one burner address. */
+export const orderRequest = z
+  .object({
+    idempotencyKey,
+    provider: meldCode,
+    country,
+    fiat,
+    sourceAmount,
+    destinationCurrencyCode,
+    paymentMethodType,
+    walletAddress: z.string().min(1).max(128),
+  })
+  .strict();
+
+export type OrderRequest = z.infer<typeof orderRequest>;
+
+export type OrderResponse =
+  /** `checkout` is Meld's order, for its SDK. It holds a short-lived credential. */
+  | { fundingRequestId: string; surface: 'card'; checkout: Readonly<Record<string, unknown>> }
+  | { fundingRequestId: string; surface: 'bank'; instructions: PaymentInstructions; expiresAt?: number };
 
 /** `401`, apart from `UNAUTHORIZED`: the remedy is a new customer token, not a new personhood grant. */
 export const customerUnauthorized = (detail: string) =>

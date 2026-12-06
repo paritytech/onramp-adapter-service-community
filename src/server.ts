@@ -285,7 +285,8 @@ export async function buildServer(
   // A pino child shares the parent's destination, so this is still one sink and one stream, which
   // is the property the comment above `OnrampFactory` protects. What it does not share is the
   // threshold, and the audit trail is not the request log's to silence.
-  const onramp = makeOnramp(app.log.child({}, { level: 'info' }));
+  const audit = app.log.child({}, { level: 'info' });
+  const onramp = makeOnramp(audit);
 
   /** Parse or refuse. The zod message is operator-facing and never reaches the client. */
   const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
@@ -386,7 +387,7 @@ export async function buildServer(
    * deployment serves. In `insecure_dev` these routes do not exist: there is no personhood to speak
    * of, and a 404 reads as "personhood not configured" rather than "verified and refused".
    */
-  if (headless !== undefined) headlessRoutes(app, { asCaller, subjectOf: gate.subjectOf, parse }, headless);
+  if (headless !== undefined) headlessRoutes(app, { asCaller, subjectOf: gate.subjectOf, parse, audit }, headless);
 
   if (personhood) {
     app.post('/api/v1/auth/challenge', async (_request, reply) =>
