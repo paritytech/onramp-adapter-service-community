@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import type { Subject } from '../auth.js';
 import type { CallerGate } from '../caller.js';
 import type { CustomerAuth } from '../customer/auth.js';
+import type { CustomerService } from '../customer/service.js';
 
 /** What a route module needs from the server that registers it. */
 export interface RouteContext {
@@ -17,4 +18,5 @@ export interface RouteContext {
 /** The services behind the headless routes. Absent while `meld.headless.enabled` is false. */
 export interface HeadlessServices {
   auth: CustomerAuth;
+  customers: Pick<CustomerService, 'register' | 'readiness' | 'acceptTerms' | 'startKyc'>;
 }

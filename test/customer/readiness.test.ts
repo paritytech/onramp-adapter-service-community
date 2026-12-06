@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+
+import { readinessOf } from '../../src/customer/readiness.js';
+import type { ChecklistStep, MissingField, StepStatus } from '../../src/meld/headless/checklist.js';
+
+const step = (type: string, status: StepStatus, over: Partial<ChecklistStep> = {}): ChecklistStep => ({
+  type,
+  code: type,
+  status,
+  beforeOrder: true,
+  dependsOn: [],
+  action: undefined,
+  url: undefined,
+  reason: undefined,
+  missingFields: [],
+  ...over,
+});
+
+const missing = (source: string, ...keys: string[]): Pick<ChecklistStep, 'missingFields'> => ({
+  missingFields: keys.map((key): MissingField => ({ key, label: key, source })),
+});
+
+const DONE = [step('ORDER_ROUTE', 'satisfied'), step('AGREEMENT', 'satisfied')];
+const TERMS = step('AGREEMENT', 'required', { code: 'TERMS_OF_SERVICE', url: 'https://provider.test/terms' });
+const KYC = step('MELD_KYC', 'required');
+const SHARE = step('PROVIDER_KYC_SHARE', 'required', { dependsOn: ['MELD_KYC'] });
+const REVIEW = step('PROVIDER_REVIEW', 'pending');
+
+describe('readinessOf', () => {
+  it.each<[string, ChecklistStep[], ReturnType<typeof readinessOf>, ('eligible' | 'untold')?]>([
+    ['every step done', DONE, { state: 'ready' }, 'eligible'],
+    ['every step done and Meld cannot tell', DONE, { state: 'ready' }, 'untold'],
+    ['every step done but Meld says not eligible', DONE, { state: 'unavailable' }],
+    ['an open step that runs inside the order', [...DONE, step('PROVIDER_PROCESS', 'required', { beforeOrder: false })], { state: 'ready' }, 'eligible'],
+    ['terms before identity', [TERMS, KYC, SHARE], { state: 'terms', documents: [{ code: 'TERMS_OF_SERVICE', url: 'https://provider.test/terms' }] }],
+    [
+      'customer details the profile holds',
+      [step('CUSTOMER_DETAILS', 'required', missing('INTEGRATOR', 'email', 'name.firstName', 'name.lastName')), KYC],
+      { state: 'details', fields: ['email', 'firstName', 'lastName'] },
+    ],
+    ['customer details the profile does not hold', [step('CUSTOMER_DETAILS', 'required', missing('INTEGRATOR', 'email', 'address.city'))], { state: 'unavailable' }],
+    ['customer details with no field named', [step('CUSTOMER_DETAILS', 'required')], { state: 'unavailable' }],
+    ['identity to verify', [...DONE, KYC, SHARE], { state: 'kyc' }],
+    ['identity in review', [...DONE, step('MELD_KYC', 'pending'), SHARE], { state: 'waiting' }],
+    ['identity rejected', [step('MELD_KYC', 'blocked', { reason: 'DOCUMENT_FORGED' }), TERMS], { state: 'rejected', reason: 'DOCUMENT_FORGED' }],
+    ['a provider that turned the customer down', [...DONE, step('PROVIDER_REVIEW', 'blocked')], { state: 'unavailable' }],
+    ['questions the identity page collects', [...DONE, step('PROVIDER_EXTRA_FIELDS', 'required', missing('SUMSUB', 'dateOfBirth')), REVIEW], { state: 'waiting' }],
+    ['questions that need a form', [...DONE, step('PROVIDER_EXTRA_FIELDS', 'required', missing('INTEGRATOR', 'occupation')), REVIEW], { state: 'unavailable' }],
+    ['a step type this service does not know', [...DONE, step('VERIFICATION', 'required')], { state: 'unavailable' }],
+    ['a status this service does not know', [...DONE, step('MELD_KYC', 'unknown')], { state: 'unavailable' }],
+    ['no route for the order', [step('ORDER_ROUTE', 'required')], { state: 'unavailable' }],
+  ])('%s', (_case, steps, expected, verdict) => {
+    const eligible = verdict === undefined ? false : verdict === 'eligible' ? true : undefined;
+    expect(readinessOf({ eligible, steps })).toEqual(expected);
+  });
+});

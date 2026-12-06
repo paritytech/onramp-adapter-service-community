@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { stringToU8a, u8aConcat } from '@polkadot/util';
 import { sr25519PairFromSeed, sr25519Sign } from '@polkadot/util-crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CustomerAuth, SIGNED_PREFIX } from '../src/customer/auth.js';
+import { CustomerAuth, SIGNED_PREFIX, customerKeyHash } from '../src/customer/auth.js';
 import { PersonhoodService, type PersonhoodDeps } from '../src/personhood.js';
 import { mintToken } from '../src/personhood/token.js';
 import { buildServer } from '../src/server.js';
@@ -409,31 +409,104 @@ describe('the per-person rate-limit bucket', () => {
   });
 });
 
-describe('customer key handshake routes', () => {
+describe('headless customer routes', () => {
   const headers = { 'x-dev-product-id': PRODUCT };
-  const post = (server: FastifyInstance, url: string, payload: object, withCaller = true) =>
-    server.inject({ method: 'POST', url, payload, ...(withCaller ? { headers } : {}) });
+  const PROFILE = { firstName: 'Ada', email: 'ada@example.test' };
+  const OPTION = { provider: 'BANXA', country: 'DE', fiat: 'EUR', sourceAmount: '50', destinationCurrencyCode: 'DOT', paymentMethodType: 'SEPA' };
+  const KYC_PAGE = { outcome: 'page' as const, url: 'https://in.sumsub.test/websdk/p/secret-page', expiresAt: 1_800_000_000_000 };
+  const key = sr25519PairFromSeed(new Uint8Array(32).fill(7));
+
+  const fakeCustomers = () => ({
+    register: vi.fn(async (_hash: string, _profile: object) => undefined),
+    readiness: vi.fn(async (_hash: string, _provider: string, _order: object) => ({ state: 'kyc' as const })),
+    acceptTerms: vi.fn(async (_hash: string, _provider: string, _codes: readonly string[], _ip?: string) => undefined),
+    startKyc: vi.fn(async (_hash: string, _provider: string) => KYC_PAGE),
+  });
+
+  const send = (server: FastifyInstance, method: 'GET' | 'POST', url: string, payload?: object, extra: Record<string, string> = headers) =>
+    server.inject({ method, url, headers: extra, ...(payload === undefined ? {} : { payload }) });
+
+  const proofFor = async (server: FastifyInstance) => {
+    const { challenge } = (await send(server, 'POST', '/customer/challenge')).json<{ challenge: string }>();
+    const signature = wire(sr25519Sign(u8aConcat(stringToU8a(SIGNED_PREFIX), Buffer.from(challenge, 'base64url')), key));
+    return { challenge, publicKey: wire(key.publicKey), signature };
+  };
+
+  /** A server with headless on, and the headers of a caller holding a customer token. */
+  const boot = async (customers = fakeCustomers(), sink?: { write: (line: string) => void }, cfg = config()) => {
+    const auth = new CustomerAuth({ challengeKey: TOKEN_KEY, tokenKey: { secret: TOKEN_KEY }, challengeTtlMs: 60_000, tokenTtlSeconds: 900 });
+    const server = await buildServer(cfg, stubOnramp, undefined, sink, { auth, customers });
+    app = server;
+    const { token } = (await send(server, 'POST', '/customer/token', await proofFor(server))).json<{ token: string }>();
+    return { server, customers, asCustomer: { ...headers, 'x-customer-token': token } };
+  };
+
+  const hash = customerKeyHash(PRODUCT, key.publicKey);
+  const readinessUrl = `/readiness?${new URLSearchParams(OPTION).toString()}`;
 
   it('do not exist while headless is off', async () => {
     app = await buildServer(config(), stubOnramp);
-    expect((await post(app, '/customer/challenge', {})).statusCode).toBe(404);
+    expect((await send(app, 'POST', '/customer/challenge')).statusCode).toBe(404);
   });
 
   it('turn a signed challenge into a customer token, for an authenticated caller only', async () => {
-    const auth = new CustomerAuth({ challengeKey: TOKEN_KEY, tokenKey: { secret: TOKEN_KEY }, challengeTtlMs: 60_000, tokenTtlSeconds: 900 });
-    app = await buildServer(config(), stubOnramp, undefined, undefined, { auth });
-    const key = sr25519PairFromSeed(new Uint8Array(32).fill(7));
+    const { server } = await boot();
+    const proof = await proofFor(server);
 
-    const { challenge } = (await post(app, '/customer/challenge', {})).json<{ challenge: string }>();
-    const signature = wire(sr25519Sign(u8aConcat(stringToU8a(SIGNED_PREFIX), Buffer.from(challenge, 'base64url')), key));
-    const proof = { challenge, publicKey: wire(key.publicKey), signature };
-
-    const redeemed = await post(app, '/customer/token', proof);
+    const redeemed = await send(server, 'POST', '/customer/token', proof);
     expect(redeemed.statusCode).toBe(200);
     expect(redeemed.json()).toMatchObject({ token: expect.any(String), expiresAtMs: expect.any(Number) });
 
-    expect((await post(app, '/customer/token', { ...proof, signature: 'short' })).statusCode).toBe(400);
-    expect((await post(app, '/customer/challenge', {}, false)).statusCode).toBe(401);
-    expect((await post(app, '/customer/token', proof, false)).statusCode).toBe(401);
+    expect((await send(server, 'POST', '/customer/token', { ...proof, signature: 'short' })).statusCode).toBe(400);
+    expect((await send(server, 'POST', '/customer/challenge', undefined, {})).statusCode).toBe(401);
+    expect((await send(server, 'POST', '/customer/token', proof, {})).statusCode).toBe(401);
+  });
+
+  it.each([
+    ['POST', '/customer', PROFILE],
+    ['GET', readinessUrl, undefined],
+    ['POST', '/readiness/terms', { provider: 'BANXA', codes: ['TERMS_OF_SERVICE'] }],
+    ['POST', '/readiness/kyc', { provider: 'BANXA' }],
+  ] as const)('%s %s needs the caller and a customer token of that caller', async (method, url, payload) => {
+    const { server, customers, asCustomer } = await boot();
+    const codeOf = async (extra: Record<string, string>) =>
+      (await send(server, method, url, payload, extra)).json<{ error: { value: { code: string } } }>().error.value.code;
+
+    expect(await codeOf(headers)).toBe('CUSTOMER_UNAUTHORIZED');
+    expect(await codeOf({ 'x-customer-token': asCustomer['x-customer-token'] })).toBe('UNAUTHORIZED');
+    for (const call of Object.values(customers)) expect(call).not.toHaveBeenCalled();
+  });
+
+  it('act for the customer the token names', async () => {
+    const { server, customers, asCustomer } = await boot();
+
+    expect((await send(server, 'POST', '/customer', PROFILE, asCustomer)).statusCode).toBe(204);
+    expect(customers.register).toHaveBeenCalledWith(hash, PROFILE);
+
+    expect((await send(server, 'GET', readinessUrl, undefined, asCustomer)).json()).toEqual({ readiness: { state: 'kyc' } });
+    const order = { paymentMethodType: 'SEPA', sourceCurrencyCode: 'EUR', sourceAmount: '50', destinationCurrencyCode: 'DOT', countryCode: 'DE' };
+    expect(customers.readiness).toHaveBeenCalledWith(hash, 'BANXA', order);
+
+    const terms = { provider: 'BANXA', codes: ['TERMS_OF_SERVICE', 'PRIVACY_POLICY:US'] };
+    expect((await send(server, 'POST', '/readiness/terms', terms, asCustomer)).statusCode).toBe(204);
+    // The test client connects from loopback, which is not a public address.
+    expect(customers.acceptTerms).toHaveBeenCalledWith(hash, 'BANXA', terms.codes, undefined);
+
+    expect((await send(server, 'POST', '/readiness/kyc', { provider: 'BANXA' }, asCustomer)).json()).toEqual(KYC_PAGE);
+    expect(customers.startKyc).toHaveBeenCalledWith(hash, 'BANXA');
+  });
+
+  it('keep identity data, tokens and the verification page out of the log', async () => {
+    const lines: string[] = [];
+    const loud = config({ server: { port: 8080, host: '127.0.0.1', log_level: 'info' } });
+    const { server, asCustomer } = await boot(fakeCustomers(), { write: (line) => lines.push(line) }, loud);
+
+    await send(server, 'POST', '/customer', PROFILE, asCustomer);
+    expect((await send(server, 'POST', '/customer', { ...PROFILE, email: 'ada@@example.test', phone: '+4912345' }, asCustomer)).statusCode).toBe(400);
+    await send(server, 'POST', '/readiness/kyc', { provider: 'BANXA' }, asCustomer);
+
+    const log = lines.join('');
+    expect(lines.length).toBeGreaterThan(0);
+    for (const secret of ['Ada', 'example.test', '+4912345', 'secret-page', asCustomer['x-customer-token'], hash]) expect(log).not.toContain(secret);
   });
 });

@@ -15,6 +15,10 @@ unauthenticated remainder is `GET /health`, `GET /meld/return` and the two hands
 | `POST /api/v1/auth/redeem` | none | Exchanges a challenge + ring-VRF proof for a JWT valid for `token_ttl_s`. Verifies against the People-chain commitment. |
 | `POST /customer/challenge` | none | Headless only. A challenge for the caller's customer key. |
 | `POST /customer/token` | none | Headless only. Exchanges a signed challenge for a customer token valid for `customer.token_ttl_s`. |
+| `POST /customer` | `POST` or `PATCH /accounts/customers` | Headless only. Creates the buyer's Meld customer, or updates it. Identity data passes through and is not stored. |
+| `GET /readiness` | `GET /crypto/onramp/{provider}/requirements` | Headless only. The one thing between the customer and an order with one provider. |
+| `POST /readiness/terms` | `POST /accounts/terms-of-service/acceptances` | Headless only. Records the documents the buyer accepted. |
+| `POST /readiness/kyc` | `POST /accounts/customers/{id}/kyc/initiate` | Headless only. The identity verification page for the buyer. |
 | `GET /assets` | none | What Meld currently calls each asset this deployment serves, from the `assets` config: `{assets: [{asset, code, chain, deliverable}]}`. Clients send these codes rather than keeping their own copy. See "`GET /assets`" below. |
 | `GET /supported/countries` | `GET /network-partner/supported/countries` | The region dropdown: every country Meld on-ramps (or off-ramps, on `direction: "sell"`), name-sorted. Read **unkeyed**, so it is deliberately wider than what this account can deliver; whether a country actually routes is answered per selection by `GET /supported`. |
 | `GET /supported` | `GET /network-partner/supported/routes/...` | The payment methods and fiat min/max for one `(country, destination)`, with the country's default fiat resolved first. Empty `methods` means the corridor is not served here. The provider roster is dropped on the way out, because this service never names a provider. |
@@ -641,6 +645,63 @@ The token is bound to the product and to the caller. A bad challenge, signature 
 `401 Other{ CUSTOMER_UNAUTHORIZED }`: get a new challenge and a new token. A new personhood grant
 does not help.
 
+## `POST /customer` and `/readiness`
+
+Present only while `meld.headless.enabled` is `true`. Each route needs an authenticated caller and
+that caller's customer token in the `x-customer-token` header; without a valid token the answer is
+`401 Other{ CUSTOMER_UNAUTHORIZED }`.
+
+`POST /customer` makes sure the Meld customer of the key exists, and sends the fields given. Every
+field is optional, so an empty body only registers. It answers `204`.
+
+```json
+{ "firstName": "Ada", "lastName": "Byron", "dateOfBirth": "1990-01-15", "email": "ada@example.test" }
+```
+
+These fields go to Meld and nowhere else: not to the database, the log or the audit record. Meld's
+own error text is dropped for the same reason, so a rejected body is `400 Other{ CUSTOMER_REJECTED }`
+with no detail.
+
+`GET /readiness` takes one quote option, with the values the quote was asked with:
+`provider`, `country`, `fiat`, `sourceAmount`, `destinationCurrencyCode`, `paymentMethodType`.
+It reduces Meld's checklist to one state:
+
+```json
+{ "readiness": { "state": "terms", "documents": [{ "code": "TERMS_OF_SERVICE", "url": "https://..." }] } }
+```
+
+| `state` | Meaning | Next call |
+| --- | --- | --- |
+| `ready` | Nothing is open. | `POST /order` |
+| `terms` | The buyer must accept `documents`. | `POST /readiness/terms` |
+| `details` | The customer misses `fields` (`firstName`, `lastName`, `dateOfBirth`, `email`). | `POST /customer` |
+| `kyc` | The buyer must verify their identity. | `POST /readiness/kyc` |
+| `waiting` | A review is in progress. | `GET /readiness` again, later |
+| `rejected` | Identity verification failed for good. `reason` is Meld's. Do not store it. | none |
+| `unavailable` | A step this service cannot serve, or Meld says the customer is not eligible. | another quote option |
+
+A step type or status this service does not know gives `unavailable`, never `ready`.
+
+`POST /readiness/terms` takes `{ "provider": "BANXA", "codes": ["TERMS_OF_SERVICE"] }`: the codes
+of the documents the buyer was shown. It records one receipt for each, with the time and the
+buyer's public address, and answers `204`. With no public address
+(see `server.trusted_proxy_cidrs`) it is refused as `400 Other{ CLIENT_ADDRESS_UNKNOWN }`.
+
+`POST /readiness/kyc` takes `{ "provider": "BANXA" }`. Meld shares the result with that provider
+only. It answers one of:
+
+```json
+{ "outcome": "page", "url": "https://...", "expiresAt": 1800000000000 }
+{ "outcome": "none" }
+{ "outcome": "rejected", "reason": "..." }
+```
+
+`none` means there is nothing to open: the customer is approved or in review, and `GET /readiness`
+says which. The `url` is for one buyer. Do not log or store it.
+
+A provider outside `meld.headless.providers` is `400 Other{ PROVIDER_UNAVAILABLE }`. A key with no
+Meld customer yet is `400 Other{ CUSTOMER_REQUIRED }`: call `POST /customer` first.
+
 ## `POST /funding/:id/cancel`
 
 **Cancelling withdraws the payment surface without concluding the request.** `cancelled_at` is a
@@ -810,6 +871,9 @@ deliberate exception: a `BelowMinimum` / `AboveMaximum` refusal carries the effe
 | 400 | `Other{ PAYMENT_METHOD_UNSUPPORTED }` | The live corridor for this `(country, fiat, destination, direction)` does not offer the requested `paymentMethodType`. Ask `GET /supported` for the ones it does. Not retryable as sent. |
 | 400 | `Other{ MALFORMED_REQUEST }` | Body did not parse, named an unexpected field, or a field failed its bounds. **Which field is in the log against this `request_id`, never in the body**, so an integrator debugging a 400 needs the server's log line and not just the response. |
 | 401 | `Other{ UNAUTHORIZED }` | Caller not verified. |
+| 400 | `Other{ CUSTOMER_REJECTED }` | Meld did not accept a customer, terms or verification request. The cause is not carried, because Meld's text can repeat the buyer's data. |
+| 400 | `Other{ CLIENT_ADDRESS_UNKNOWN }` | `POST /readiness/terms` could not see the buyer's public address, which a receipt needs. |
+| 400 | `Other{ CUSTOMER_REQUIRED }` | The customer key has no Meld customer yet. Call `POST /customer`. |
 | 401 | `Other{ CUSTOMER_UNAUTHORIZED }` | The customer key handshake failed, or the customer token is not valid for this caller. Run the handshake again. |
 | 400 | `RouteWithdrawn` | The operator has disabled session creation. |
 | 400 | `Other{ UNKNOWN_RAIL }` | A rail this build knows but this deployment has not wired. |

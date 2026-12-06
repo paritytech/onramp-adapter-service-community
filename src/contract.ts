@@ -155,6 +155,10 @@ export const directionUnsupported = (detail: string) =>
     detail,
   );
 
+/** The provider is ruled out for this request. Not retryable. */
+export const providerUnavailable = (detail: string) =>
+  reject({ tag: 'Other', value: { code: 'PROVIDER_UNAVAILABLE', message: 'That provider is not offered.' } }, detail);
+
 /** A headless operation was asked for while `meld.headless.enabled` is false. */
 export const headlessUnavailable = (detail: string) =>
   reject({ tag: 'Other', value: { code: 'HEADLESS_UNAVAILABLE', message: 'Headless checkout is not available.' } }, detail);
@@ -165,7 +169,7 @@ export const headlessUnavailable = (detail: string) =>
  * The vocabulary is the consumer's, which is mostly Meld's. One convention across the surface;
  * no translation layer to be wrong in. README covers the reasoning.
  */
-const country = z.string().regex(/^[A-Z]{2}$/, 'Expected a two-letter ISO country code.');
+export const country = z.string().regex(/^[A-Z]{2}$/, 'Expected a two-letter ISO country code.');
 
 /**
  * ISO 4217. Upper-cased by the caller and compared against the configured currency.
@@ -178,13 +182,13 @@ const country = z.string().regex(/^[A-Z]{2}$/, 'Expected a two-letter ISO countr
  * fiat, and a fiat leg naming it would cross the legs `client.ts` guards, which answers a caller's
  * typo as this service's own `500`. Refused here as the malformed request it is.
  */
-const fiat = z
+export const fiat = z
   .string()
   .regex(/^[A-Za-z]{3}$/, 'Expected a three-letter ISO 4217 currency code.')
   .refine((code) => !isKnownCrypto(code.toUpperCase()), 'Expected a fiat currency, not a crypto code.');
 
 /** Meld's payment-method vocabulary: CREDIT_DEBIT_CARD, SEPA, ACH, PIX. Opaque here. */
-const paymentMethodType = z.string().min(1).max(48);
+export const paymentMethodType = z.string().min(1).max(48);
 
 /**
  * The crypto leg, in **both** directions.
@@ -196,7 +200,7 @@ const paymentMethodType = z.string().min(1).max(48);
  * keeps naming the fiat leg for the same reason: the payout currency on a sell, the charge
  * currency on a buy.
  */
-const destinationCurrencyCode = z.string().min(1).max(64);
+export const destinationCurrencyCode = z.string().min(1).max(64);
 
 /**
  * Fiat the buyer pays, so at most two fraction digits. Compared as integer minor units, never as
@@ -206,7 +210,7 @@ const destinationCurrencyCode = z.string().min(1).max(64);
  * it rejects a null `sourceAmount`), so a buyer who wants "20 of the destination asset" is served
  * by the frontend solving for the fiat against forward quotes, not by asking Meld a reverse question.
  */
-const sourceAmount = z
+export const sourceAmount = z
   .string()
   .regex(MINOR_UNIT_DECIMAL, 'Expected a decimal amount with at most two fraction digits.');
 

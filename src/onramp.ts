@@ -20,6 +20,7 @@ import { originAllowed, type Config } from './config.js';
 import {
   Refusal,
   headlessUnavailable,
+  providerUnavailable,
   reject,
   type CreateSessionRequest,
   type CreateSessionResponse,
@@ -1376,10 +1377,7 @@ export class Onramp {
         country: request.country,
       };
       if (isExcluded(this.cfg.provider_exclusions, offer)) {
-        throw reject(
-          { tag: 'Other', value: { code: 'PROVIDER_UNAVAILABLE', message: 'That provider is not offered.' } },
-          `${request.serviceProvider} is excluded by provider_exclusions.`,
-        );
+        throw providerUnavailable(`${request.serviceProvider} is excluded by provider_exclusions.`);
       }
       if (direction === 'buy') {
         const limit = await this.buyLimit(destination.code, currency, request.country, request.paymentMethodType, 'refuse', request.serviceProvider);

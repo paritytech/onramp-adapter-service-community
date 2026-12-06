@@ -28,7 +28,7 @@ import { publicClientIp } from './client-ip.js';
 import { toOriginMatcher, type Config } from './config.js';
 import type { PersonhoodService } from './personhood.js';
 import type { HeadlessServices } from './routes/context.js';
-import { customerRoutes } from './routes/customer.js';
+import { headlessRoutes } from './routes/headless.js';
 import {
   createSessionRequest,
   quoteRequest,
@@ -386,7 +386,7 @@ export async function buildServer(
    * deployment serves. In `insecure_dev` these routes do not exist: there is no personhood to speak
    * of, and a 404 reads as "personhood not configured" rather than "verified and refused".
    */
-  if (headless !== undefined) customerRoutes(app, { asCaller, subjectOf: gate.subjectOf, parse }, headless);
+  if (headless !== undefined) headlessRoutes(app, { asCaller, subjectOf: gate.subjectOf, parse }, headless);
 
   if (personhood) {
     app.post('/api/v1/auth/challenge', async (_request, reply) =>

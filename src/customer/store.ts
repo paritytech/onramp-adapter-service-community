@@ -27,6 +27,8 @@ const ATTACH_QUERY =
   'UPDATE meld_customers SET meld_customer_id = COALESCE(meld_customer_id, $2) ' +
   `WHERE customer_key_hash = $1 ${RETURNING}`;
 
+const FIND_QUERY = 'SELECT customer_key_hash, external_id, meld_customer_id, created_at FROM meld_customers WHERE customer_key_hash = $1';
+
 const toCustomer = (row: Row): CustomerRow => ({
   keyHash: row.customer_key_hash,
   externalId: row.external_id,
@@ -41,6 +43,11 @@ export class CustomerStore {
   async ensure(keyHash: string, externalId: string, now: number): Promise<CustomerRow> {
     const result = await this.db.query<Row>(ENSURE_QUERY, [keyHash, externalId, now]);
     return toCustomer(result.rows[0] as Row);
+  }
+
+  async find(keyHash: string): Promise<CustomerRow | undefined> {
+    const row = (await this.db.query<Row>(FIND_QUERY, [keyHash])).rows[0];
+    return row === undefined ? undefined : toCustomer(row);
   }
 
   /** Records the Meld customer once; a later id never replaces the first. */
