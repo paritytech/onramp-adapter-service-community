@@ -26,8 +26,9 @@ import {
   type QuoteRequest,
   type QuoteResponse,
   type TransactionResponse,
-  type FundingFailure,
 } from './contract.js';
+import { newFundingRecord } from './funding/record.js';
+import { keyReused, refuseIfOver, sameRequest, surfaceExpired } from './funding/replay.js';
 import { TERMINAL_STATES } from './funding/state.js';
 import type { FundingRecord } from './funding/types.js';
 import type { FundingStore, StoredMethod, SupportedCorridorRow } from './funding/store.js';
@@ -562,27 +563,26 @@ export class Onramp {
       // `reserve` reports the conflict rather than throwing it, so a duplicate key is told apart from a
       // dead connection. On Postgres a failed insert also poisons its transaction, so a re-read inside
       // the same one would fail too.
-    const reservation = await this.funding.reserve(
-      this.newRecord({
-        id: fundingId,
-        subject,
-        // The pinned terms: what was committed, not what was asked for. Exactly one of
-        // `sourceAmount` and `cryptoAmount` is present, per direction; the database says so too.
-        direction,
-        destinationCurrencyCode: pinned.destinationCurrencyCode,
-        walletAddress: pinned.walletAddress,
-        sourceAmount: pinned.sourceAmount,
-        cryptoAmount: pinned.cryptoAmount,
-        fiat: pinned.fiat,
-        country: pinned.country,
-        paymentMethodType: request.paymentMethodType,
-        serviceProvider: request.serviceProvider,
-        clientReference: request.idempotencyKey,
-        rail: name,
-        status: 'created',
-        now,
-      }),
-    );
+    const candidate = newFundingRecord({
+      id: fundingId,
+      subject,
+      // The pinned terms: what was committed, not what was asked for. Exactly one of
+      // `sourceAmount` and `cryptoAmount` is present, per direction; the database says so too.
+      direction,
+      destinationCurrencyCode: pinned.destinationCurrencyCode,
+      walletAddress: pinned.walletAddress,
+      sourceAmount: pinned.sourceAmount,
+      cryptoAmount: pinned.cryptoAmount,
+      fiat: pinned.fiat,
+      country: pinned.country,
+      paymentMethodType: request.paymentMethodType,
+      serviceProvider: request.serviceProvider,
+      clientReference: request.idempotencyKey,
+      rail: name,
+      status: 'created',
+      now,
+    });
+    const reservation = await this.funding.reserve(candidate);
     if (reservation.outcome === 'existing') {
       // The reservation lost, so this key already belongs to a request. Replaying that one is
       // the whole contract of an idempotency key.
@@ -608,50 +608,8 @@ export class Onramp {
       }
       // Is this request already over? Answered first, and before any comparison of terms (see
       // `refuseIfOver`). A conclusion outranks a term that drifted.
-      this.refuseIfOver(already);
-      // An idempotency key answers "is this the same request?", not only "have I seen this
-      // key?". Replaying without comparing means a caller who reuses a key with a different wallet
-      // or amount is handed the first request's session and terms: a live settlement surface
-      // for an intent they are no longer expressing, reported as a `201`. The money is safe (the
-      // widget is locked to the pinned terms, and the response echoes them honestly), but a client
-      // rendering its own request state shows the buyer one thing over a widget committed to
-      // another, and a corrupted client looks successful.
-      //
-      // Compared against the stored row rather than a stored digest: the row already holds every
-      // committed term, so this needs no column and no migration.
-      const differs =
-        already.destination_currency_code !== pinned.destinationCurrencyCode ||
-        already.wallet_address !== pinned.walletAddress ||
-        already.source_amount !== pinned.sourceAmount ||
-        // Both new terms are in from the first day they exist, rather than added after someone
-        // notices. The v1 -> v2 `country` migration is here because a committed term was left out
-        // of this comparison once, and a key reused across directions is the starkest version of
-        // that mistake: a seller would be handed a buyer's capture page under their own key.
-        already.direction !== direction ||
-        already.crypto_amount !== pinned.cryptoAmount ||
-        already.fiat !== pinned.fiat ||
-        already.payment_method_type !== request.paymentMethodType ||
-        // Country was validated, sent to the rail, and then left out of this comparison. So the
-        // same key with a different country replayed the first session silently. It is not a
-        // cosmetic field: it selects the provider set, the fee schedule and the KYC path, so a
-        // caller who has changed it is expressing a different intent and must be told so.
-        already.country !== request.country ||
-        already.service_provider !== request.serviceProvider ||
-        already.rail !== name;
-      if (differs) {
-        throw reject(
-          {
-            tag: 'Other',
-            value: {
-              code: 'IDEMPOTENCY_KEY_REUSED',
-              message: 'That idempotency key belongs to a different request. Use a new key.',
-              fundingRequestId: already.id,
-            },
-          },
-          `idempotency key ${request.idempotencyKey} was first used for funding request ${already.id} with different terms`,
-          409,
-        );
-      }
+      refuseIfOver(already);
+      if (!sameRequest(already, candidate)) throw keyReused(already, request.idempotencyKey);
 
       return this.replay(subject, requestId, already);
     }
@@ -822,88 +780,6 @@ export class Onramp {
   }
 
   /**
-   * Refuse a replay whose request is already over, before anything compares terms.
-   *
-   * Order matters: this must run before the terms-equality check in `replay()`. That check
-   * compares `source_amount` and `service_provider`, which a consumer leaves out of its
-   * idempotency key because both are solved from a live rate and drift between quotes. Checked
-   * later, a concluded request whose price had moved would answer `IDEMPOTENCY_KEY_REUSED`
-   * instead of its own conclusion.
-   *
-   * That cost two things. `REQUEST_ALREADY_SETTLED` (the code split out precisely so a client
-   * cannot mistake "you have paid" for "start again") was unreachable on the ordinary path. And
-   * an `expired` request never answered `REQUEST_CONCLUDED`, which is the only code the consumer
-   * walks its attempt counter on, so a buyer whose payment window lapsed could not start another
-   * on that burner. Ever.
-   *
-   * Terms are still compared for a live row, which is what that check was written for: being
-   * handed a running settlement surface committed to an intent you are no longer expressing. A
-   * request that is over has no surface to hand back, so there is nothing for the comparison to
-   * protect.
-   */
-  private refuseIfOver(record: FundingRecord): void {
-    if (TERMINAL_STATES.includes(record.status)) {
-      // Three answers, because a caller can act on three different things.
-      //
-      // `expired` and `failed` mean the rail answered and nothing was paid, so starting a fresh
-      // intent is safe and is what the caller should do.
-      //
-      // `settled` means the buyer has already paid, so it gets its own code rather than sharing
-      // `REQUEST_CONCLUDED` with the two above. A client that starts a new intent on "concluded"
-      // would otherwise open a second payable surface for a purchase that already succeeded.
-      //
-      // `unobserved` means the rail stopped being askable. Telling that caller to start a new one
-      // would invite a second payment for an intent whose first payment cannot be ruled out,
-      // which `state.ts` says this record must never claim, and it would claim it at the wire.
-      //
-      // The split is necessary but not sufficient on its own: whether a second payable surface
-      // opens is decided in the client's default branch, which this repo cannot see. A client that
-      // halts only on `REQUEST_OUTCOME_UNKNOWN` and retries everything else puts
-      // `REQUEST_ALREADY_SETTLED` back into the retry branch. The rule that closes that gap is
-      // part of the published contract: an unrecognised `Other` code must halt, never retry.
-      const conclusion =
-        record.status === 'unobserved'
-          ? {
-              code: 'REQUEST_OUTCOME_UNKNOWN',
-              message: 'We could not confirm what happened to that request. Contact support before starting another.',
-            }
-          : record.status === 'settled'
-            ? {
-                code: 'REQUEST_ALREADY_SETTLED',
-                message: 'That request has already been paid. Do not start another for it.',
-              }
-            : { code: 'REQUEST_CONCLUDED', message: 'That request has already concluded. Start a new one.' };
-      throw reject(
-        { tag: 'Other', value: { ...conclusion, fundingRequestId: record.id } },
-        `idempotency key replays funding request ${record.id}, which concluded as ${record.status}`,
-        409,
-      );
-    }
-    // A withdrawn request has no surface to replay either, and it is not terminal, so it reaches
-    // here rather than the branch above. Answering `201` would hand back the capture page the
-    // cancel exists to take away.
-    //
-    // Its own code, because the instruction differs from every conclusion above: nothing was paid
-    // and the buyer chose this, so starting again is safe and is what they want. The message stops
-    // short of promising nothing will be paid. A transfer already on its way still settles
-    // against this row, which is why cancelling leaves the worker watching.
-    if (record.cancelled_at !== undefined) {
-      throw reject(
-        {
-          tag: 'Other',
-          value: {
-            code: 'REQUEST_CANCELLED',
-            message: 'That request was cancelled. Start a new one with a new key.',
-            fundingRequestId: record.id,
-          },
-        },
-        `idempotency key replays funding request ${record.id}, which the caller cancelled`,
-        409,
-      );
-    }
-  }
-
-  /**
    * The response for a request that already exists.
    *
    * Built from the stored row rather than from the rail's answer, which is what makes a replay
@@ -946,19 +822,7 @@ export class Onramp {
     // corruption and must keep surfacing as a `500` rather than being buried as an ordinary
     // refusal.
     if ((record.expires_at ?? Infinity) <= this.clock()) {
-      throw reject(
-        {
-          tag: 'Other',
-          value: {
-            code: 'REQUEST_SURFACE_EXPIRED',
-            message:
-              'The payment page for that request has closed. We are still confirming whether it was paid. Check its status rather than starting another.',
-            fundingRequestId: record.id,
-          },
-        },
-        `idempotency key replays funding request ${record.id}, whose rail expiry passed at ${String(record.expires_at)}`,
-        409,
-      );
+      throw surfaceExpired(record, `whose rail expiry passed at ${String(record.expires_at)}`);
     }
 
 
@@ -1221,81 +1085,6 @@ export class Onramp {
   }
 
   /**
-   * Build a funding row.
-   *
-   * One constructor rather than two literals, because the two were the same twenty-three fields in
-   * the same order differing in six values, and `schema.ts` has already grown the struct three times.
-   * `test/fixtures.ts` carries this exact lesson ("the same twenty-three fields were written out in
-   * full in four places... the fifth got missed"), and it was applied to the tests and not to the
-   * path that spends money.
-   *
-   * Every field a row can hold that is not yet known is `undefined` here: a row is only ever
-   * created before the rail has answered, so no caller has a session id, a URL or an expiry to
-   * pass. Those arrive through `update`.
-   */
-  private newRecord(terms: {
-    id: string;
-    subject: Subject;
-    /** Which way this request moves value; decides which of the two amounts below is set. */
-    direction: Direction;
-    destinationCurrencyCode: string;
-    /** Absent on a sell: no caller supplies the address, the provider issues it. */
-    walletAddress: string | undefined;
-    /** The committed fiat, on a buy. */
-    sourceAmount: string | undefined;
-    /** The committed crypto, on a sell, at full precision. */
-    cryptoAmount: string | undefined;
-    fiat: string;
-    paymentMethodType: string;
-    /** Committed like the rest: it selects the provider set and the KYC path at the rail. */
-    country?: string | undefined;
-    serviceProvider: string | undefined;
-    clientReference: string | undefined;
-    rail: RailName;
-    status: Extract<FundingRecord['status'], 'created' | 'refused'>;
-    /** Set on a refusal, absent on `created`: there is nothing yet to explain. */
-    reason?: FundingFailure['tag'];
-    now: number;
-  }): FundingRecord {
-    return {
-      id: terms.id,
-      subject_alias: terms.subject.alias,
-      product_id: terms.subject.productId,
-      direction: terms.direction,
-      destination_currency_code: terms.destinationCurrencyCode,
-      wallet_address: terms.walletAddress,
-      source_amount: terms.sourceAmount,
-      crypto_amount: terms.cryptoAmount,
-      fiat: terms.fiat,
-      payment_method_type: terms.paymentMethodType,
-      country: terms.country,
-      service_provider: terms.serviceProvider,
-      client_reference: terms.clientReference,
-      rail: terms.rail,
-      provider_session_id: undefined,
-      provider_transaction_id: undefined,
-      provider_status: undefined,
-      widget_url: undefined,
-      hosted_widget_url: undefined,
-      expires_at: undefined,
-      // The deposit leg is observed, never requested: the worker fills it from the provider's
-      // transaction (see `meld/rail.ts`). Written out rather than omitted, so a row's shape is
-      // stated in full at the one place rows are built.
-      deposit_address: undefined,
-      deposit_amount: undefined,
-      deposit_currency: undefined,
-      deposit_memo: undefined,
-      deposit_observed_at: undefined,
-      surface: 'widget',
-      status: terms.status,
-      reason: terms.reason,
-      status_history: [{ status: terms.status, at: terms.now }],
-      created_at: terms.now,
-      updated_at: terms.now,
-    };
-  }
-
-  /**
    * A redirect target must be somewhere this deployment already serves a browser.
    *
    * The scheme is `https:` by the time it gets here (`contract.ts`); what only the service can
@@ -1377,7 +1166,7 @@ export class Onramp {
     const now = this.clock();
     try {
       await this.funding.create(
-        this.newRecord({
+        newFundingRecord({
           id: this.newId(),
           subject,
           // The submitted terms, deliberately not pinned ones: a refusal may be because the
