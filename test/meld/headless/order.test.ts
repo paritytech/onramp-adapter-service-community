@@ -27,7 +27,6 @@ describe('MeldHeadlessOrders.place', () => {
       id: 'order-1',
       responseKind: 'SESSION',
       paymentMethodResponseDetails: { renderMode: 'IFRAME', sdkSessionToken: 'token' },
-      headlessPresentation: { surface: 'VENDOR_SDK', protocol: 'BANXA_CHECKOUT', version: '1' },
     };
     const sent = stubMeld(200, order);
 
@@ -46,6 +45,13 @@ describe('MeldHeadlessOrders.place', () => {
       destinationWalletAddress: REQUEST.walletAddress,
       clientIpAddress: '203.0.113.24',
     });
+  });
+
+  it("passes a card order on with Meld's JSON types, which its SDK compares", async () => {
+    const headlessPresentation = { surface: 'VENDOR_SDK', protocol: 'BANXA_CHECKOUT', version: 1 };
+    stubMeld(200, { id: 'order-1', responseKind: 'SESSION', paymentMethodResponseDetails: {}, headlessPresentation });
+
+    expect(await place()).toMatchObject({ checkout: { headlessPresentation } });
   });
 
   it('reads bank details as text: an exact reference, an address on one line, the pay-by time', async () => {

@@ -47,9 +47,12 @@ function instructionsOf(details: Record<string, unknown>): PaymentInstructions {
   return Object.fromEntries(lines.filter(([, line]) => line !== ''));
 }
 
-function readOrder(body: unknown): HeadlessOrder {
+/** `sent` is the same answer with Meld's JSON types: its SDK refuses an order whose numbers came as text. */
+function readOrder(body: unknown, sent: unknown): HeadlessOrder {
   const order = readMeld(placed, body, 'headless order');
-  if (order.responseKind === 'SESSION') return { surface: 'card', orderId: order.id, checkout: order };
+  if (order.responseKind === 'SESSION') {
+    return { surface: 'card', orderId: order.id, checkout: sent as Readonly<Record<string, unknown>> };
+  }
   if (order.responseKind === 'RECEIVING_BANK_DETAILS') {
     const instructions = instructionsOf(order.paymentMethodResponseDetails);
     if (Object.keys(instructions).length === 0) throw upstreamUnavailable('Meld returned a bank order without bank details.');
@@ -63,7 +66,7 @@ export class MeldHeadlessOrders {
 
   /** A failure is a `MeldHttpError` or an upstream refusal; `orderRefusal` says which outcome it is. */
   async place(request: OrderRequest): Promise<HeadlessOrder> {
-    const body = await this.send(
+    const { body, sent } = await this.send.asSent(
       'POST',
       ORDER,
       {
@@ -80,6 +83,6 @@ export class MeldHeadlessOrders {
       },
       request.reference,
     );
-    return readOrder(body);
+    return readOrder(body, sent);
   }
 }

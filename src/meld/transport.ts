@@ -48,8 +48,16 @@ export class MeldHttpError extends Error {
 
 export type MeldMethod = 'GET' | 'POST' | 'PATCH';
 
+type Send<T> = (method: MeldMethod, path: string, payload?: unknown, idempotencyKey?: string) => Promise<T>;
+
 /** A call at one fixed `Meld-Version`. With `idempotencyKey`, Meld answers a repeat with the first result. */
-export type MeldSend = (method: MeldMethod, path: string, payload?: unknown, idempotencyKey?: string) => Promise<unknown>;
+export interface MeldSend extends Send<unknown> {
+  /**
+   * The same call, read twice. `sent` keeps Meld's JSON numbers as numbers: for a payload that
+   * goes on to Meld's SDK, which compares their type.
+   */
+  asSent: Send<{ body: unknown; sent: unknown }>;
+}
 
 export interface MeldCall {
   /** Sent as `Meld-Version`; Meld pins behaviour to it per call. */
@@ -69,10 +77,18 @@ export class MeldTransport {
   ) {}
 
   at(version: string): MeldSend {
-    return (method, path, payload, idempotencyKey) => this.send(method, path, { version, payload, idempotencyKey });
+    const call = (payload: unknown, idempotencyKey: string | undefined): MeldCall => ({ version, payload, idempotencyKey });
+    const send: Send<unknown> = (method, path, payload, key) => this.send(method, path, call(payload, key));
+    const asSent: MeldSend['asSent'] = (method, path, payload, key) =>
+      this.read(method, path, call(payload, key), (text) => ({ body: parseExact(text), sent: JSON.parse(text) as unknown }));
+    return Object.assign(send, { asSent });
   }
 
-  async send(method: MeldMethod, path: string, call: MeldCall): Promise<unknown> {
+  send(method: MeldMethod, path: string, call: MeldCall): Promise<unknown> {
+    return this.read(method, path, call, parseExact);
+  }
+
+  private async read<T>(method: MeldMethod, path: string, call: MeldCall, parse: (text: string) => T): Promise<T> {
     const { payload, authed = true, idempotencyKey } = call;
     let response: Response;
     try {
@@ -147,7 +163,7 @@ export class MeldTransport {
     }
 
     try {
-      return parseExact(await response.text());
+      return parse(await response.text());
     } catch {
       // An HTML error page or an empty body throws here. Unhandled that becomes a 500 with an
       // upstream payload in the log, so it is caught and the text dropped.
