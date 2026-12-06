@@ -28,6 +28,20 @@ npm run test:watch
 first. Without a Meld sandbox key the suite runs against a fake Meld and `npm start` fails the
 boot credential probe, which is the design.
 
+### The Meld sandbox contract test
+
+Opt-in, and not a gate. `test/e2e/headless.sandbox.test.ts` runs one headless bank buy against
+`api-sb.meld.io`: quote, order, repeat, simulated payment, `settled`. No money moves. Without the
+two variables below it is skipped, which is what CI does.
+
+```sh
+export MELD_SANDBOX_KEY=...            # a sandbox key, never a production one
+export MELD_SANDBOX_CUSTOMER_ID=...    # a Meld customer whose identity the sandbox approved
+npx vitest run --config vitest.e2e.config.ts test/e2e/headless.sandbox.test.ts
+```
+
+Each run makes one sandbox order for that customer, and Meld's order limit counts it.
+
 ## The gates
 
 Every PR must pass these four. Three have a local equivalent worth running first.
