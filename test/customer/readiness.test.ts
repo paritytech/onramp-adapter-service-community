@@ -26,6 +26,7 @@ const TERMS_DOCUMENTS = [{ code: 'TERMS_OF_SERVICE', url: 'https://provider.test
 const KYC = step('MELD_KYC', 'required');
 const SHARE = step('PROVIDER_KYC_SHARE', 'required', { dependsOn: ['MELD_KYC'] });
 const REVIEW = step('PROVIDER_REVIEW', 'pending');
+const QUESTIONS = step('PROVIDER_EXTRA_FIELDS', 'required', missing('SUMSUB', 'residentialAddress'));
 
 describe('readinessOf', () => {
   it.each<[string, ChecklistStep[], ReturnType<typeof readinessOf>, ('eligible' | 'untold')?]>([
@@ -41,11 +42,12 @@ describe('readinessOf', () => {
     ],
     ['customer details the profile does not hold', [step('CUSTOMER_DETAILS', 'required', missing('INTEGRATOR', 'email', 'address.city'))], { state: 'unavailable' }],
     ['customer details with no field named', [step('CUSTOMER_DETAILS', 'required')], { state: 'unavailable' }],
-    ['identity to verify', [...DONE, KYC, SHARE], { state: 'kyc' }],
+    ['identity to verify', [...DONE, KYC, SHARE], { state: 'kyc', purpose: 'verification' }],
     ['identity in review', [...DONE, step('MELD_KYC', 'pending'), SHARE], { state: 'waiting' }],
     ['identity rejected', [step('MELD_KYC', 'blocked', { reason: 'DOCUMENT_FORGED' }), TERMS], { state: 'rejected', reason: 'DOCUMENT_FORGED' }],
     ['a provider that turned the customer down', [...DONE, step('PROVIDER_REVIEW', 'blocked')], { state: 'unavailable' }],
-    ['questions the identity page collects', [...DONE, step('PROVIDER_EXTRA_FIELDS', 'required', missing('SUMSUB', 'residentialAddress'))], { state: 'kyc' }],
+    ['questions the identity page collects', [...DONE, QUESTIONS], { state: 'kyc', purpose: 'provider-data' }],
+    ['identity to verify and questions', [...DONE, KYC, QUESTIONS], { state: 'kyc', purpose: 'verification' }],
     [
       'questions that wait on the share',
       [...DONE, step('MELD_KYC', 'pending'), SHARE, step('PROVIDER_EXTRA_FIELDS', 'required', { ...missing('SUMSUB', 'residentialAddress'), dependsOn: ['PROVIDER_KYC_SHARE'] })],

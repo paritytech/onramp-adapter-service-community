@@ -675,7 +675,7 @@ It reduces Meld's checklist to one state:
 | `ready` | Nothing is open. | `POST /order` |
 | `terms` | The buyer must accept `documents`. The customer also misses `fields`, to collect on the same page. | `POST /customer` when `fields` is not empty, then `POST /readiness/terms` |
 | `details` | The customer misses `fields` (`firstName`, `lastName`, `dateOfBirth`, `email`). | `POST /customer` |
-| `kyc` | The buyer must open the identity page: to verify, or to give identity data a provider still misses. Can follow `waiting` a second time. | `POST /readiness/kyc` |
+| `kyc` | The identity page must open. `purpose` is `verification` (the buyer verifies) or `provider-data` (the check is done; the page adds identity data a provider still misses). Can follow `waiting` a second time. | `POST /readiness/kyc` |
 | `waiting` | A review is in progress. | `GET /readiness` again, later |
 | `rejected` | Identity verification failed for good. `reason` is Meld's. Do not store it. | none |
 | `unavailable` | A step this service cannot serve, or Meld says the customer is not eligible. | another quote option |

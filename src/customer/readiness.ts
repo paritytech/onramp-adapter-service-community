@@ -10,8 +10,8 @@ export type Readiness =
   | { state: 'terms'; documents: readonly { code: string; url: string | undefined }[]; fields: readonly ProfileField[] }
   /** Collect these fields and send them on the customer. */
   | { state: 'details'; fields: readonly ProfileField[] }
-  /** Open the identity verification page. */
-  | { state: 'kyc' }
+  /** Open the identity page. `provider-data`: the check is done, the page only adds data a provider misses. */
+  | { state: 'kyc'; purpose: 'verification' | 'provider-data' }
   /** Nothing for the buyer to do. Read again later. */
   | { state: 'waiting' }
   /** Final for this customer. `reason` is Meld's; never store it. */
@@ -88,5 +88,7 @@ function stepOf(checklist: Checklist): Readiness {
     const fields = fieldsOf(details);
     return fields === undefined ? UNAVAILABLE : { state: 'details', fields };
   }
-  return open.some(needsIdentityPage) ? { state: 'kyc' } : { state: 'waiting' };
+  const pages = open.filter(needsIdentityPage);
+  if (pages.length === 0) return { state: 'waiting' };
+  return { state: 'kyc', purpose: pages.some((step) => step.type === STEP_TYPE.kyc) ? 'verification' : 'provider-data' };
 }

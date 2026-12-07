@@ -418,7 +418,7 @@ describe('headless customer routes', () => {
 
   const fakeCustomers = () => ({
     register: vi.fn(async (_hash: string, _profile: object) => undefined),
-    readiness: vi.fn(async (_hash: string, _provider: string, _order: object) => ({ state: 'kyc' as const })),
+    readiness: vi.fn(async (_hash: string, _provider: string, _order: object) => ({ state: 'kyc' as const, purpose: 'verification' as const })),
     acceptTerms: vi.fn(async (_hash: string, _provider: string, _codes: readonly string[], _ip?: string) => undefined),
     startKyc: vi.fn(async (_hash: string, _provider: string) => KYC_PAGE),
   });
@@ -487,7 +487,7 @@ describe('headless customer routes', () => {
     expect((await send(server, 'POST', '/customer', PROFILE, asCustomer)).statusCode).toBe(204);
     expect(customers.register).toHaveBeenCalledWith(hash, PROFILE);
 
-    expect((await send(server, 'GET', readinessUrl, undefined, asCustomer)).json()).toEqual({ readiness: { state: 'kyc' } });
+    expect((await send(server, 'GET', readinessUrl, undefined, asCustomer)).json()).toEqual({ readiness: { state: 'kyc', purpose: 'verification' } });
     const order = { paymentMethodType: 'SEPA', sourceCurrencyCode: 'EUR', sourceAmount: '50', destinationCurrencyCode: 'DOT', countryCode: 'DE' };
     expect(customers.readiness).toHaveBeenCalledWith(hash, 'BANXA', order);
 
