@@ -56,7 +56,16 @@ import { healthView, liveMethods, NO_HEALTH, storedMethods, type HealthView, typ
 /** Just the store surface onramp touches, injectable in a test. */
 export type FundingPort = Pick<
   FundingStore,
-  'reserve' | 'create' | 'update' | 'byAlias' | 'byReference' | 'list' | 'cancel' | 'readCorridors' | 'readProviderHealth'
+  | 'reserve'
+  | 'create'
+  | 'update'
+  | 'byAlias'
+  | 'byReference'
+  | 'list'
+  | 'cancel'
+  | 'markReturned'
+  | 'readCorridors'
+  | 'readProviderHealth'
 >;
 
 /** One corridor as `GET /supported` serves it. */
@@ -93,6 +102,14 @@ const offeredBy = (quote: unknown): string | undefined =>
     ? quote.serviceProvider
     : undefined;
 
+/** `redirectUrl` carrying the funding id as `r`, which `GET /meld/return` records the visit under. */
+function withFundingId(redirectUrl: string | undefined, fundingId: string): string | undefined {
+  if (redirectUrl === undefined) return undefined;
+  const url = new URL(redirectUrl);
+  url.searchParams.set('r', fundingId);
+  return url.href;
+}
+
 /** An injectable clock so tests can pin "now" without mocking time. */
 export type Clock = () => number;
 
@@ -100,7 +117,8 @@ export type Clock = () => number;
  * What validation committed to, as opposed to what the caller asked for.
  *
  * `pinned` is echoed to the caller; `redirectUrl` is not, but it is committed in the same sense:
- * the normalised href is what reaches the rail, never the caller's spelling of it.
+ * the normalised href (plus the funding id, as `r`) is what reaches the rail, never the caller's
+ * spelling of it.
  */
 interface Committed {
   pinned: CreateSessionResponse['pinned'];
@@ -646,7 +664,7 @@ export class Onramp {
         countryCode: request.country,
         paymentMethodType: request.paymentMethodType,
         serviceProvider: request.serviceProvider,
-        redirectUrl,
+        redirectUrl: withFundingId(redirectUrl, fundingId),
         clientIpAddress,
         // This record's id, not the caller's key (see `RailSessionInput.clientReference`).
         clientReference: fundingId,
@@ -1042,6 +1060,11 @@ export class Onramp {
       `funding request ${existing.id} cannot be cancelled from ${existing.status}`,
       409,
     );
+  }
+
+  /** Record that the buyer's browser reached the return page. Unscoped: it holds no credential. */
+  async markReturned(id: string): Promise<void> {
+    await this.funding.markReturned(id, this.clock());
   }
 
   /** The terms half of a cancel audit line, which both outcomes carry identically. */

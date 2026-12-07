@@ -198,6 +198,7 @@ export const COLUMN_LIST = [
   'deposit_conflict_address',
   'deposit_conflict_reason',
   'deposit_conflict_at',
+  'returned_at',
   'status_history',
   'created_at',
   'updated_at',
@@ -253,8 +254,8 @@ const UPDATE_QUERY =
 
 /**
  * The store. Owns the pool and every statement; the rest of the service talks to it only through
- * `reserve`, `create`, `byId`, `byAlias`, `cancel`, `byReference`, `list`, `pruneRefusals`,
- * `claim`, `release`, `update` and `close`.
+ * `reserve`, `create`, `byId`, `byAlias`, `cancel`, `markReturned`, `byReference`, `list`,
+ * `pruneRefusals`, `claim`, `release`, `update` and `close`.
  */
 export class FundingStore {
   private constructor(private readonly pool: Pool) {}
@@ -542,6 +543,17 @@ export class FundingStore {
       [now, id, alias, productId],
     );
     return updated;
+  }
+
+  /**
+   * Stamp the buyer's first visit to the return page; a later visit leaves it alone.
+   * Unscoped: the caller is the buyer's browser, which holds no credential.
+   */
+  async markReturned(id: string, now: number): Promise<void> {
+    await this.pool.query('UPDATE funding_requests SET returned_at = $1 WHERE id = $2 AND returned_at IS NULL', [
+      now,
+      id,
+    ]);
   }
 
   /**
@@ -874,6 +886,7 @@ interface Row {
   deposit_conflict_address: string | null;
   deposit_conflict_reason: DepositConflictReason | null;
   deposit_conflict_at: number | null;
+  returned_at: number | null;
   status_history: string;
   created_at: number;
   updated_at: number;
@@ -904,6 +917,7 @@ function rowToRecord(row: Row): FundingRecord {
     deposit_conflict_address: row.deposit_conflict_address ?? undefined,
     deposit_conflict_reason: row.deposit_conflict_reason ?? undefined,
     deposit_conflict_at: row.deposit_conflict_at ?? undefined,
+    returned_at: row.returned_at ?? undefined,
     status_history: JSON.parse(row.status_history) as TimelineEntry[],
   } satisfies FundingRecord;
 }
@@ -948,6 +962,7 @@ function recordToRow(r: FundingRecord): unknown[] {
     deposit_conflict_address: r.deposit_conflict_address ?? null,
     deposit_conflict_reason: r.deposit_conflict_reason ?? null,
     deposit_conflict_at: r.deposit_conflict_at ?? null,
+    returned_at: r.returned_at ?? null,
     status_history: JSON.stringify(r.status_history),
     created_at: r.created_at,
     updated_at: r.updated_at,

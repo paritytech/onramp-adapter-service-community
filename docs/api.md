@@ -26,7 +26,7 @@ unauthenticated remainder is `GET /health`, `GET /meld/return` and the two hands
 | `GET /funding/:id` | none | One funding request's status + timeline + terms, and, on a live sell whose provider has disclosed one, the deposit address, amount and currency to send to. |
 | `POST /funding/:id/cancel` | none | Withdraw a request the buyer no longer wants. Takes away the settlement surface; **does not conclude the request**, so a payment already in flight is still observed and still settles. Refused once a payment has been seen, or, on a sell, once a deposit address has been disclosed. Idempotent. |
 | `GET /health` | none | Liveness. No auth. |
-| `GET /meld/return` | `?flow=sell` | The completion page the widget redirects to, served from this origin so it frames cleanly. Posts `meld:paid` to its parent frame, or `meld:verified` with `?flow=sell` (the seller is back from KYC, nothing was paid). Carries no status and needs no auth; the caller's own `GET /funding/:id` poll stays authoritative. |
+| `GET /meld/return` | `?flow=sell`, `?r=<funding id>` | The completion page the provider redirects to: it tells the buyer to return to the app. A well-formed `r` records the visit, reported as `buyerReturnedAt` on the funding request; the response is the same whatever `r` is. Still frameable, and still posts `meld:paid` to its parent frame, or `meld:verified` with `?flow=sell` (the seller is back from KYC, nothing was paid). Carries no status and needs no auth; the caller's own `GET /funding/:id` poll stays authoritative. |
 
 The discovery pair is proxied rather than left to the client because a keyed read is scoped to the
 providers this account has onboarded, which is the set `POST /quote` will price, so the catalog
@@ -229,8 +229,8 @@ How it is read, as Meld advises for a sell:
 - **The preferred flow.** A sell session asks for `redirectFlow: true`, so Alchemy Pay, Banxa and
   Transak run KYC, take the payout details and send the seller back to `redirectUrl` instead of
   showing their own deposit address; the caller sends the funds once it reads the address here.
-  `GET /meld/return?flow=sell` is the frameable landing for that, and says the seller is verified
-  rather than that a payment arrived.
+  `GET /meld/return?flow=sell` is the frameable landing for that, and posts `meld:verified` rather
+  than `meld:paid`.
 
 **The deposit is written once, never rewritten.** If a rail ever reports a *different* address for
 a row that already has one, one that does not decode as an account at all, or the same address with
@@ -513,7 +513,8 @@ right after a card is charged: the scheme must be `https:` (checked on the parse
 `z.url()` accepts `javascript:` and `data:`), and the **origin** must be in
 `cors.allowed_origins`. Compared on the parsed origin, not as a substring, so
 `https://app.example.attacker.test` and `https://app.example@attacker.test` are both refused.
-Rejected as `REDIRECT_NOT_ALLOWED`, locally.
+Rejected as `REDIRECT_NOT_ALLOWED`, locally. The URL forwarded to the provider carries the funding
+request's id as the query parameter `r`, beside any query it already had.
 
 `201 Created`:
 
@@ -702,6 +703,10 @@ the rail and is not part of this contract.
 `cancelledAt` is present only on a withdrawn request, and is how a resumed client tells "still
 waiting for your payment" from "you cancelled this". It is not a status: a cancelled request whose
 status is still live is not a contradiction.
+
+`buyerReturnedAt` (epoch ms) is when the buyer's browser first reached `GET /meld/return` for this
+request, present on live and concluded requests alike. It says the buyer left the provider's page,
+not that anything was paid.
 
 The settlement surface (`serviceProviderWidgetUrl`, `widgetUrl`, `expiresAt`) is carried only while
 the request is non-terminal, the rail's expiry has not passed, and the caller has not cancelled, so

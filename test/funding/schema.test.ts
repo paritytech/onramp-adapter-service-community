@@ -331,6 +331,8 @@ const atV5 = (sql: string): string =>
     .replace(' deposit_conflict_address TEXT,', '')
     .replace(' deposit_conflict_reason TEXT,', '')
     .replace(' deposit_conflict_at BIGINT,', '')
+    // v9 -> v10: when the buyer reached the return page.
+    .replace(' returned_at BIGINT,', '')
     // Every constraint from v6 onward is contiguous and last, so one cut removes all of them
     // (the v7 one included) and closes the statement.
     .replace(/, CONSTRAINT funding_direction_known .*$/, ')')
@@ -384,7 +386,7 @@ describe('the v5 -> v6 migration', () => {
       const applied = await query(schema, 'SELECT version FROM schema_migrations ORDER BY version');
       // Not just [5, 6]: `openIn` always walks to `SCHEMA_VERSION`, so a database stamped at 5
       // takes every later step in one boot.
-      expect(applied.map((r) => Number(r.version))).toEqual([5, 6, 7, 8, 9]);
+      expect(applied.map((r) => Number(r.version))).toEqual([5, 6, 7, 8, 9, 10]);
     } finally {
       await dropSchema(schema);
     }
@@ -666,7 +668,7 @@ describe('the real migration chain', () => {
       const applied = await query(schema, 'SELECT version FROM schema_migrations ORDER BY version');
       // Every step, in order, not just the last one. A chain that skipped a step and stamped the
       // end version would leave a shape this build reads against columns that do not exist.
-      expect(applied.map((r) => Number(r.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(applied.map((r) => Number(r.version))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     } finally {
       await dropSchema(schema);
     }
@@ -711,7 +713,7 @@ describe('applying a migration', () => {
         " direction TEXT NOT NULL DEFAULT 'buy', crypto_amount TEXT, deposit_address TEXT," +
         ' deposit_amount TEXT, deposit_currency TEXT, deposit_memo TEXT, deposit_observed_at BIGINT,' +
         ' deposit_conflict_address TEXT, deposit_conflict_reason TEXT, deposit_conflict_at BIGINT,' +
-        ' claimed_by TEXT, claimed_until BIGINT)',
+        ' returned_at BIGINT, claimed_by TEXT, claimed_until BIGINT)',
     );
     return schema;
   };

@@ -155,6 +155,7 @@ const stubOnramp = () => ({
     offramp: async (country: string) => ({ country, fiat: 'USD', methods: [] }),
   transaction: async () => ({ transaction: {} }),
   cancel: async () => undefined,
+  markReturned: async () => undefined,
   get: async () => undefined,
   list: async () => [],
 });

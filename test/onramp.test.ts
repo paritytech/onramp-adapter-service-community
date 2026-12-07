@@ -589,6 +589,7 @@ describe('Onramp.create', () => {
       byAlias: async () => undefined,
       byReference: async () => undefined,
       cancel: async () => undefined,
+      markReturned: async () => undefined,
       list: async () => [],
       readCorridors: async () => [],
       readProviderHealth: async () => [],
@@ -623,6 +624,7 @@ describe('Onramp.create', () => {
       byAlias: async () => undefined,
       byReference: async () => undefined,
       cancel: async () => undefined,
+      markReturned: async () => undefined,
       list: async () => [],
       readCorridors: async () => [],
       readProviderHealth: async () => [],
@@ -710,7 +712,7 @@ describe('Onramp.create', () => {
     expect(retried.pinned.walletAddress).not.toBe('not-an-address');
   });
 
-  it('forwards a redirect target on the allowlist to the rail', async () => {
+  it('forwards a redirect target on the allowlist to the rail, carrying the funding id as r', async () => {
     const meld = new FakeMeld();
     const { service } = build(meld, config({ cors: { allowed_origins: ['https://app.example'] } }));
 
@@ -720,7 +722,18 @@ describe('Onramp.create', () => {
       REQUEST_ID,
     );
 
-    expect(meld.calls[0]?.redirectUrl).toBe('https://app.example/thanks?order=7');
+    expect(meld.calls[0]?.redirectUrl).toBe('https://app.example/thanks?order=7&r=funding-1');
+  });
+
+  it('stamps the buyer\'s return and reports it in the status, live or concluded', async () => {
+    const { service } = build(new FakeMeld());
+    await service.createSession(SUBJECT, createRequest(), REQUEST_ID);
+
+    await service.markReturned('funding-1');
+
+    const row = must(await service.get(SUBJECT, 'funding-1'), 'the funding row');
+    expect(toFundingRequestDto(row, NOW).buyerReturnedAt).toBe(NOW);
+    expect(toFundingRequestDto({ ...row, status: 'settled' }, NOW).buyerReturnedAt).toBe(NOW);
   });
 
   it('forwards the normalised href, never the caller\'s spelling of it', async () => {
@@ -737,7 +750,7 @@ describe('Onramp.create', () => {
       REQUEST_ID,
     );
 
-    expect(meld.calls[0]?.redirectUrl).toBe('https://app.example/a%20b?x=1');
+    expect(meld.calls[0]?.redirectUrl).toBe('https://app.example/a%20b?x=1&r=funding-1');
   });
 
   it('neutralises a target the two URL parser families disagree about', async () => {
@@ -757,7 +770,7 @@ describe('Onramp.create', () => {
     );
 
     const sent = meld.calls[0]?.redirectUrl ?? '';
-    expect(sent).toBe('https://app.example/@attacker.test/steal');
+    expect(sent).toBe('https://app.example/@attacker.test/steal?r=funding-1');
     expect(new URL(sent).host).toBe('app.example');
   });
 
@@ -820,7 +833,7 @@ describe('Onramp.create', () => {
       REQUEST_ID,
     );
 
-    expect(meld.calls[0]?.redirectUrl).toBe('http://localhost:3000/#/meld-complete');
+    expect(meld.calls[0]?.redirectUrl).toBe('http://localhost:3000/?r=funding-1#/meld-complete');
   });
 
   it('refuses every redirect when no origins are configured', async () => {
@@ -1232,6 +1245,7 @@ describe('Onramp.create', () => {
         byAlias: (id, alias, product) => funding.byAlias(id, alias, product),
         byReference: (alias, product, ref) => funding.byReference(alias, product, ref),
         cancel: (alias, product, id, now) => funding.cancel(alias, product, id, now),
+        markReturned: (id, now) => funding.markReturned(id, now),
         list: (alias, product, limit) => funding.list(alias, product, limit),
         readCorridors: (code, direction) => funding.readCorridors(code, direction),
         readProviderHealth: () => funding.readProviderHealth(),
@@ -2696,6 +2710,7 @@ describe('recording a refusal is best-effort', () => {
       byAlias: async () => undefined,
       byReference: async () => undefined,
       cancel: async () => undefined,
+      markReturned: async () => undefined,
       list: async () => [],
       readCorridors: async () => [],
       readProviderHealth: async () => [],

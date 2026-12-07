@@ -24,7 +24,7 @@ import { DIRECTIONS } from '../rail.js';
 import { FUNDING_STATES } from './state.js';
 
 /** The current schema version. Bump with each migration added here. */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /** A migration: bring the previous version's rows to this version's shape. */
 export interface Migration {
@@ -255,6 +255,9 @@ const DEPOSIT_CONFLICT_COLUMNS = [
 const DEPOSIT_CONFLICT_CONSTRAINT =
   'CONSTRAINT funding_deposit_conflict_reason_known CHECK (' +
   "deposit_conflict_reason IS NULL OR deposit_conflict_reason IN ('address_changed', 'address_malformed', 'terms_changed'))";
+
+/** When the buyer's browser first reached `GET /meld/return`. Appended by v9 -> v10. */
+const RETURNED_AT_COLUMN = ' returned_at BIGINT';
 
 /**
  * The ordered migration list.
@@ -528,6 +531,12 @@ export const MIGRATIONS: readonly Migration[] = [
     /** v8 -> v9: keep each method's per-provider limits, and record provider health. */
     sql: [`ALTER TABLE supported_corridors ADD COLUMN${SUPPORTED_CORRIDORS_PROVIDERS_COLUMN}`, PROVIDER_HEALTH_TABLE],
   },
+  {
+    from: 9,
+    to: 10,
+    /** v9 -> v10: record that the buyer reached the return page. */
+    sql: [`ALTER TABLE funding_requests ADD COLUMN${RETURNED_AT_COLUMN}`],
+  },
 ];
 
 /**
@@ -585,6 +594,7 @@ export function freshSchema(): string[] {
       // table.
       DEPOSIT_COLUMNS.map((column) => `${column},`).join('') +
       DEPOSIT_CONFLICT_COLUMNS.map((column) => `${column},`).join('') +
+      `${RETURNED_AT_COLUMN},` +
       // The vocabulary, enforced by the database rather than only by the state machine.
       // `update()` validates transitions inside its transaction, but `create()` writes whatever
       // status it is handed; both production callers are correct and nothing at the storage layer
