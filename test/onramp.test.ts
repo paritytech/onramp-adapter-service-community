@@ -12,6 +12,7 @@ import { MeldHttpError, type MeldTransaction } from '../src/meld/client.js';
 import { railRefusal } from '../src/meld/refusal.js';
 import { TERMINAL_STATES } from '../src/funding/state.js';
 import { toFundingRequestDto } from '../src/funding/types.js';
+import type { RailObservation } from '../src/funding/worker.js';
 import { Onramp, type FundingPort } from '../src/onramp.js';
 import type { FundingRail, MeldTransactionReader, RailBuySession, RailQuote, RailName, RailRegistry, RailSession, RailSessionInput, RailTransaction } from '../src/rail.js';
 import {
@@ -49,6 +50,7 @@ class FakeMeld implements FundingRail, MeldTransactionReader {
   quotes: unknown[] = [];
   quoteError: Error | undefined;
   transactions: Record<string, MeldTransaction> = {};
+  observation?: () => RailObservation;
 
   constructor(private readonly behaviour: (n: number) => RailSession | Error = () => ok()) {}
 
@@ -1778,6 +1780,40 @@ describe('cancelling a request', () => {
     const row = await funding.byId(opened.fundingRequestId);
     expect(row?.cancelled_at).toBeUndefined();
     expect(toFundingRequestDto(must(row, 'the paid row'), NOW + 5).serviceProviderWidgetUrl).toBeDefined();
+  });
+
+  it('refuses to cancel a request the rail holds a payment for that the worker has not read yet', async () => {
+    const meld = new FakeMeld();
+    meld.observation = () => ({ finder: async () => ({ id: 'tx-1', status: 'PENDING' }), mapper: () => 'transaction_seen' });
+    const { service, funding } = build(meld);
+    const opened = await service.createSession(SUBJECT, createRequest({ idempotencyKey: 'idem-cancel-4' }), REQUEST_ID);
+
+    const failure = await failureOf(() => service.cancel(SUBJECT, opened.fundingRequestId, REQUEST_ID, NOW + 5));
+
+    expect(failure).toMatchObject({
+      value: {
+        code: 'REQUEST_NOT_CANCELLABLE',
+        message: 'A payment is already on its way for that request. It cannot be cancelled.',
+      },
+    });
+    expect((await funding.byId(opened.fundingRequestId))?.cancelled_at).toBeUndefined();
+  });
+
+  it('cancels nothing when the rail cannot be asked', async () => {
+    const meld = new FakeMeld();
+    meld.observation = () => ({
+      finder: async () => {
+        throw new Error('rail unreachable');
+      },
+      mapper: () => 'transaction_seen',
+    });
+    const { service, funding } = build(meld);
+    const opened = await service.createSession(SUBJECT, createRequest({ idempotencyKey: 'idem-cancel-5' }), REQUEST_ID);
+
+    const failure = await failureOf(() => service.cancel(SUBJECT, opened.fundingRequestId, REQUEST_ID, NOW + 5));
+
+    expect(failure).toEqual({ tag: 'ProviderTimeout' });
+    expect((await funding.byId(opened.fundingRequestId))?.cancelled_at).toBeUndefined();
   });
 
   it('refuses to cancel a sell once a deposit address has been disclosed, and says why', async () => {

@@ -14,6 +14,8 @@
  * upstream call.
  */
 
+import type { RailObservation } from './funding/worker.js';
+
 /** The rails this build knows how to represent on a funding row. */
 export const RAIL_NAMES = ['meld', 'chainflip'] as const;
 
@@ -199,6 +201,8 @@ export interface FundingRail {
   /** The fee-bearing offers. The request echo is the caller's to build; it already holds it. */
   quote(input: RailQuote): Promise<unknown[]>;
   createSession(input: RailSessionInput): Promise<RailSession>;
+  /** How a request's transaction is found again. Absent on a rail that files nothing to find. */
+  observation?(): RailObservation;
 }
 
 /**

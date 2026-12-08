@@ -24,7 +24,7 @@ unauthenticated remainder is `GET /health`, `GET /meld/return` and the two hands
 | `GET /transaction/:id` | `GET /payments/transactions/{id}` | Status, projected onto the five fields this service declares. |
 | `GET /funding` | `?includeRefused=true` | The caller's open and past funding requests, newest first, capped at 100. **Locally refused requests are excluded by default**: `GET /supported` publishes Meld's live bound but not the tightening a `limits` row applies, so being refused is still how a caller learns the *effective* minimum, and a hundred of them would push the request the buyer is waiting on out of the window. |
 | `GET /funding/:id` | none | One funding request's status + timeline + terms, and, on a live sell whose provider has disclosed one, the deposit address, amount and currency to send to. |
-| `POST /funding/:id/cancel` | none | Withdraw a request the buyer no longer wants. Takes away the settlement surface; **does not conclude the request**, so a payment already in flight is still observed and still settles. Refused once a payment has been seen, or, on a sell, once a deposit address has been disclosed. Idempotent. |
+| `POST /funding/:id/cancel` | none | Withdraw a request the buyer no longer wants. Takes away the settlement surface; **does not conclude the request**, so a payment already in flight is still observed and still settles. Refused once a payment has been seen, or, on a sell, once a deposit address has been disclosed. The rail is asked first, and nothing is cancelled if it cannot answer. Idempotent. |
 | `GET /health` | none | Liveness. No auth. |
 | `GET /meld/return` | `?flow=sell`, `?r=<funding id>` | The completion page the provider redirects to: it tells the buyer to return to the app. A well-formed `r` records the visit, reported as `buyerReturnedAt` on the funding request; the response is the same whatever `r` is. Still frameable, and still posts `meld:paid` to its parent frame, or `meld:verified` with `?flow=sell` (the seller is back from KYC, nothing was paid). Carries no status and needs no auth; the caller's own `GET /funding/:id` poll stays authoritative. |
 
@@ -614,6 +614,11 @@ Refused as `REQUEST_NOT_CANCELLABLE` in three cases, and the message says which:
   service; the message says the provider has opened its order. A caller that holds the funds
   itself can simply not send them, and the order runs out at the provider.
 - The request has already concluded, because there is nothing left to withdraw.
+
+**The rail is asked before a request is withdrawn.** The worker's reading can be a poll interval
+old, so a `session_opened` request is looked up at its rail first. A transaction found there is
+refused as the `transaction_seen` case above. A rail that cannot answer is a `503`
+`ProviderTimeout` with nothing cancelled, for the caller to retry.
 
 404 for an unknown id and for another caller's alike, so it is not an existence oracle.
 Idempotent: a second cancel returns the row with the original timestamp. Both outcomes are

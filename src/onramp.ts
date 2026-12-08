@@ -20,6 +20,7 @@ import { originAllowed, type Config } from './config.js';
 import {
   Refusal,
   reject,
+  upstreamUnavailable,
   type CreateSessionRequest,
   type CreateSessionResponse,
   type QuoteRequest,
@@ -997,6 +998,9 @@ export class Onramp {
    * for the rest of the session window. A buyer told their purchase was over still had a payable
    * page open in their name.
    *
+   * The rail is asked first: the worker's reading can be a poll interval old, and a payment made
+   * inside it must not be told it is cancelled. A rail that cannot answer cancels nothing.
+   *
    * The store decides in one statement (see `FundingStore.cancel`); this turns "nothing matched"
    * into an answer the caller can act on, which needs a second read because the three reasons are
    * not interchangeable:
@@ -1016,6 +1020,12 @@ export class Onramp {
     requestId: string,
     now = Date.now(),
   ): Promise<FundingRecord | undefined> {
+    const asked = await this.funding.byAlias(id, subject.alias, subject.productId);
+    if (asked !== undefined && (await this.transactionFiled(asked))) {
+      // As the worker's next tick will record it.
+      throw this.notCancellable(subject, requestId, { ...asked, status: 'transaction_seen' });
+    }
+
     const cancelled = await this.funding.cancel(subject.alias, subject.productId, id, now);
     if (cancelled !== undefined) {
       this.audit.info(
@@ -1029,7 +1039,25 @@ export class Onramp {
     if (existing === undefined) return undefined;
     // Already cancelled. No second audit line: nothing changed, and a retried tap is not an event.
     if (existing.cancelled_at !== undefined) return existing;
+    throw this.notCancellable(subject, requestId, existing);
+  }
 
+  /** Whether the rail holds a transaction for a request this service still reads as unpaid. */
+  private async transactionFiled(record: FundingRecord): Promise<boolean> {
+    if (record.status !== 'session_opened' || record.cancelled_at !== undefined) return false;
+    const finder = this.rails[record.rail]?.observation?.().finder;
+    if (finder === undefined) return false;
+    try {
+      return (await finder(record)) !== undefined;
+    } catch (cause) {
+      throw upstreamUnavailable(
+        `could not ask the rail about ${record.id} before cancelling it: ` +
+          (cause instanceof Error ? cause.message : String(cause)),
+      );
+    }
+  }
+
+  private notCancellable(subject: Subject, requestId: string, existing: FundingRecord): Refusal {
     // Checked before `status`, and worded differently from it rather than folded into the
     // `transaction_seen` sentence below: the two are refused for related but distinct reasons. A
     // payment already in flight is this service's own observation; a disclosed deposit address is
@@ -1052,7 +1080,7 @@ export class Onramp {
       { ...this.cancelEvent('session.cancel_refused', subject, requestId, existing), reason: existing.status },
       `funding request ${existing.id} could not be withdrawn from ${existing.status}`,
     );
-    throw reject(
+    return reject(
       {
         tag: 'Other',
         value: { code: 'REQUEST_NOT_CANCELLABLE', message: refusal, fundingRequestId: existing.id },
