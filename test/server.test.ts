@@ -57,6 +57,7 @@ const serve = async (
     get: () => Promise<FundingRecord | undefined>;
     list: () => Promise<FundingRecord[]>;
     cancel: () => Promise<FundingRecord | undefined>;
+    markReturned: (id: string) => Promise<void>;
     supportedCorridors: () => Promise<SupportedCorridorDto[]>;
     offrampCorridors: () => Promise<OfframpCorridor[]>;
   }> = {},
@@ -66,6 +67,7 @@ const serve = async (
     createSession: create,
     get: async () => undefined,
     cancel: async () => undefined,
+    markReturned: async () => undefined,
     list: async () => [],
     supported: async () => ({ country: 'US', fiat: 'USD', crypto: 'DOT', methods: [] }),
     supportedCountries: async () => [],
@@ -154,6 +156,7 @@ describe('logging', () => {
           get: async () => undefined,
           list: async () => [],
           cancel: async () => undefined,
+          markReturned: async () => undefined,
           supported: async () => ({ country: 'US', fiat: 'USD', crypto: 'DOT', methods: [] }),
           supportedCountries: async () => [],
           supportedCorridors: async () => [],
@@ -1895,13 +1898,35 @@ describe('the widget return landing', () => {
     const sell = await app.inject({ method: 'GET', url: '/meld/return?flow=sell' });
     expect(sell.statusCode).toBe(200);
     expect(sell.headers['x-frame-options']).toBeUndefined();
-    expect(sell.body).toContain('Verification complete');
+    expect(sell.body).toContain('Return to the app to finish your withdrawal.');
     expect(sell.body).toContain('meld:verified');
-    expect(sell.body).not.toContain('Payment received');
+    expect(sell.body).not.toContain('top-up');
 
     const buy = await app.inject({ method: 'GET', url: '/meld/return?flow=anything-else' });
-    expect(buy.body).toContain('Payment received');
+    expect(buy.body).toContain('Return to the app to see your top-up.');
     expect(buy.body).toContain('meld:paid');
+  });
+
+  it('records a visit under a well-formed r, and answers the same whatever r is', async () => {
+    const known = '3f1a9c04-8e2b-4d77-9a10-1c5b7e0d2f43';
+    const failing = '9b2d6f1e-5c3a-4e8b-b7a1-0d4c2e6f8a13';
+    const recorded: string[] = [];
+    const app = await serve(undefined, config(), {
+      markReturned: async (id) => {
+        recorded.push(id);
+        if (id === failing) throw new Error('store unreachable');
+      },
+    });
+    const page = (query: string) => app.inject({ method: 'GET', url: `/meld/return${query}` });
+
+    const bare = await page('');
+    expect(bare.headers).toMatchObject({ 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' });
+    for (const query of ['?r=not-an-id', `?r=${known}`, `?r=${failing}`]) {
+      const response = await page(query);
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toBe(bare.body);
+    }
+    expect(recorded).toEqual([known, failing]);
   });
 });
 

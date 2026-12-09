@@ -20,6 +20,7 @@ import { originAllowed, type Config } from './config.js';
 import {
   Refusal,
   reject,
+  upstreamUnavailable,
   type CreateSessionRequest,
   type CreateSessionResponse,
   type QuoteRequest,
@@ -56,7 +57,16 @@ import { healthView, liveMethods, NO_HEALTH, storedMethods, type HealthView, typ
 /** Just the store surface onramp touches, injectable in a test. */
 export type FundingPort = Pick<
   FundingStore,
-  'reserve' | 'create' | 'update' | 'byAlias' | 'byReference' | 'list' | 'cancel' | 'readCorridors' | 'readProviderHealth'
+  | 'reserve'
+  | 'create'
+  | 'update'
+  | 'byAlias'
+  | 'byReference'
+  | 'list'
+  | 'cancel'
+  | 'markReturned'
+  | 'readCorridors'
+  | 'readProviderHealth'
 >;
 
 /** One corridor as `GET /supported` serves it. */
@@ -93,6 +103,14 @@ const offeredBy = (quote: unknown): string | undefined =>
     ? quote.serviceProvider
     : undefined;
 
+/** `redirectUrl` carrying the funding id as `r`, which `GET /meld/return` records the visit under. */
+function withFundingId(redirectUrl: string | undefined, fundingId: string): string | undefined {
+  if (redirectUrl === undefined) return undefined;
+  const url = new URL(redirectUrl);
+  url.searchParams.set('r', fundingId);
+  return url.href;
+}
+
 /** An injectable clock so tests can pin "now" without mocking time. */
 export type Clock = () => number;
 
@@ -100,7 +118,8 @@ export type Clock = () => number;
  * What validation committed to, as opposed to what the caller asked for.
  *
  * `pinned` is echoed to the caller; `redirectUrl` is not, but it is committed in the same sense:
- * the normalised href is what reaches the rail, never the caller's spelling of it.
+ * the normalised href (plus the funding id, as `r`) is what reaches the rail, never the caller's
+ * spelling of it.
  */
 interface Committed {
   pinned: CreateSessionResponse['pinned'];
@@ -646,7 +665,7 @@ export class Onramp {
         countryCode: request.country,
         paymentMethodType: request.paymentMethodType,
         serviceProvider: request.serviceProvider,
-        redirectUrl,
+        redirectUrl: withFundingId(redirectUrl, fundingId),
         clientIpAddress,
         // This record's id, not the caller's key (see `RailSessionInput.clientReference`).
         clientReference: fundingId,
@@ -979,6 +998,9 @@ export class Onramp {
    * for the rest of the session window. A buyer told their purchase was over still had a payable
    * page open in their name.
    *
+   * The rail is asked first: the worker's reading can be a poll interval old, and a payment made
+   * inside it must not be told it is cancelled. A rail that cannot answer cancels nothing.
+   *
    * The store decides in one statement (see `FundingStore.cancel`); this turns "nothing matched"
    * into an answer the caller can act on, which needs a second read because the three reasons are
    * not interchangeable:
@@ -998,6 +1020,12 @@ export class Onramp {
     requestId: string,
     now = Date.now(),
   ): Promise<FundingRecord | undefined> {
+    const asked = await this.funding.byAlias(id, subject.alias, subject.productId);
+    if (asked !== undefined && (await this.transactionFiled(asked))) {
+      // As the worker's next tick will record it.
+      throw this.notCancellable(subject, requestId, { ...asked, status: 'transaction_seen' });
+    }
+
     const cancelled = await this.funding.cancel(subject.alias, subject.productId, id, now);
     if (cancelled !== undefined) {
       this.audit.info(
@@ -1011,7 +1039,25 @@ export class Onramp {
     if (existing === undefined) return undefined;
     // Already cancelled. No second audit line: nothing changed, and a retried tap is not an event.
     if (existing.cancelled_at !== undefined) return existing;
+    throw this.notCancellable(subject, requestId, existing);
+  }
 
+  /** Whether the rail holds a transaction for a request this service still reads as unpaid. */
+  private async transactionFiled(record: FundingRecord): Promise<boolean> {
+    if (record.status !== 'session_opened' || record.cancelled_at !== undefined) return false;
+    const finder = this.rails[record.rail]?.observation?.().finder;
+    if (finder === undefined) return false;
+    try {
+      return (await finder(record)) !== undefined;
+    } catch (cause) {
+      throw upstreamUnavailable(
+        `could not ask the rail about ${record.id} before cancelling it: ` +
+          (cause instanceof Error ? cause.message : String(cause)),
+      );
+    }
+  }
+
+  private notCancellable(subject: Subject, requestId: string, existing: FundingRecord): Refusal {
     // Checked before `status`, and worded differently from it rather than folded into the
     // `transaction_seen` sentence below: the two are refused for related but distinct reasons. A
     // payment already in flight is this service's own observation; a disclosed deposit address is
@@ -1034,7 +1080,7 @@ export class Onramp {
       { ...this.cancelEvent('session.cancel_refused', subject, requestId, existing), reason: existing.status },
       `funding request ${existing.id} could not be withdrawn from ${existing.status}`,
     );
-    throw reject(
+    return reject(
       {
         tag: 'Other',
         value: { code: 'REQUEST_NOT_CANCELLABLE', message: refusal, fundingRequestId: existing.id },
@@ -1042,6 +1088,11 @@ export class Onramp {
       `funding request ${existing.id} cannot be cancelled from ${existing.status}`,
       409,
     );
+  }
+
+  /** Record that the buyer's browser reached the return page. Unscoped: it holds no credential. */
+  async markReturned(id: string): Promise<void> {
+    await this.funding.markReturned(id, this.clock());
   }
 
   /** The terms half of a cancel audit line, which both outcomes carry identically. */

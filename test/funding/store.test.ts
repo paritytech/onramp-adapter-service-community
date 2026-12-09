@@ -353,6 +353,17 @@ describe('FundingStore', () => {
     });
   });
 
+  it('stamps the buyer\'s return once, and a later visit does not move it', async () => {
+    await withStore(async (store) => {
+      await store.create(record());
+
+      await store.markReturned('funding-1', 1_700_000_000_100);
+      await store.markReturned('funding-1', 1_700_000_000_200);
+
+      expect(await store.byId('funding-1')).toEqual(record({ returned_at: 1_700_000_000_100 }));
+    });
+  });
+
   describe('pruning refusals', () => {
     it('deletes refusals past the cutoff and leaves everything else alone', async () => {
       // Only `refused`. Every other terminal state is a record of something that reached a payment

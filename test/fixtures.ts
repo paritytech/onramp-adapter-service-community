@@ -378,6 +378,10 @@ export function fakeStore(initial: readonly FundingRecord[] = []) {
       rows.set(id, updated);
       return structuredClone(updated);
     },
+    markReturned: async (id: string, now: number) => {
+      const row = rows.get(id);
+      if (row !== undefined) row.returned_at ??= now;
+    },
     byReference: async (alias: string, productId: string, reference: string) => {
       const row = [...rows.values()].find(
         (r) => r.subject_alias === alias && r.product_id === productId && r.client_reference === reference,

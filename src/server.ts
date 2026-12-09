@@ -47,6 +47,7 @@ import { AssetCatalog } from './meld/catalog.js';
 import { toFundingRequestDto } from './funding/types.js';
 import { MeldHttpError } from './meld/client.js';
 import { railRefusal } from './meld/refusal.js';
+import { returnPage } from './meld/return-page.js';
 import type { Onramp } from './onramp.js';
 
 /** Only what the routes call, so a test can substitute a plain object. */
@@ -61,6 +62,7 @@ type OnrampPort = Pick<
   | 'offramp'
   | 'transaction'
   | 'cancel'
+  | 'markReturned'
   | 'get'
   | 'list'
 >;
@@ -491,26 +493,23 @@ export async function buildServer(
    * and the authoritative settlement is still the app's own status poll.
    */
   app.get('/meld/return', async (request, reply) => {
+    const query = request.query as { flow?: unknown; r?: unknown } | undefined;
     // A sale lands here after KYC, not after a payment: nothing has been paid yet, and the app
-    // sends the funds once it reads the provider's deposit address. `?flow=sell` says so; the
-    // buy's page is unchanged.
-    const sell = (request.query as { flow?: unknown } | undefined)?.flow === 'sell';
-    const title = sell ? 'Verification complete' : 'Payment received';
-    const message = sell ? 'meld:verified' : 'meld:paid';
-    return reply.type('text/html').send(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
-        `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-        `<title>${title}</title></head>` +
-        `<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;` +
-        `font-family:system-ui,sans-serif;background:#0b0b0b;color:#fff">` +
-        `<div style="text-align:center">` +
-        `<div style="width:34px;height:34px;margin:0 auto 14px;border:3px solid #333;border-top-color:#fff;` +
-        `border-radius:50%;animation:s 1s linear infinite"></div>` +
-        `<p style="font-size:14px;color:#bbb">${title}, returning...</p></div>` +
-        `<style>@keyframes s{to{transform:rotate(360deg)}}</style>` +
-        `<script>try{window.parent.postMessage({type:"${message}"},"*")}catch(e){}</script>` +
-        `</body></html>`,
-    );
+    // sends the funds once it reads the provider's deposit address. `?flow=sell` says so.
+    const sell = query?.flow === 'sell';
+    const fundingId = z.uuid().safeParse(query?.r);
+    if (fundingId.success) {
+      try {
+        await onramp.markReturned(fundingId.data);
+      } catch (err) {
+        request.log.error({ err }, 'could not record the return visit');
+      }
+    }
+    return reply
+      .type('text/html')
+      .header('referrer-policy', 'no-referrer')
+      .header('cache-control', 'no-store')
+      .send(returnPage(sell));
   });
 
   /**
