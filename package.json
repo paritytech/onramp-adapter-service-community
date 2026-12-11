@@ -34,7 +34,7 @@
     "@types/node": "^26.4.0",
     "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "^4.1.11",
-    "eslint": "^10.9.0",
+    "eslint": "^10.16.0",
     "js-yaml": "5.4.1",
     "typescript": "^5",
     "typescript-eslint": "^8",
